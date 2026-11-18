@@ -1,252 +1,565 @@
 // Chạy: npx hardhat test
+// Test suite bám theo interface hiện tại của contracts/Escrow.sol và contracts/RealEstate.sol.
 const { ethers } = require("hardhat");
-const assert = require("assert");
+const { expect } = require("chai");
 
-const parseEther = ethers.parseEther || ethers.utils.parseEther;
-const addressOf = (c) => c.target || c.address;
-const waitDeploy = (c) =>
-  c.waitForDeployment ? c.waitForDeployment() : c.deployed();
-const big = (x) => BigInt(x.toString());
-const eth = (n) => big(parseEther(String(n)));
-const balanceOf = async (addr) => big(await ethers.provider.getBalance(addr));
-const send = async (tx) => (await tx).wait();
-
-async function expectRevert(promise, reason) {
-  let error;
-  try {
-    await promise;
-  } catch (e) {
-    error = e;
-  }
-  assert.ok(error, "Giao dịch lẽ ra phải bị revert nhưng đã thành công");
-  if (reason) {
-    assert.ok(
-      error.message.includes(reason),
-      `Mong đợi "${reason}" nhưng nhận: ${error.message}`
-    );
-  }
-}
-
-describe("Escrow", () => {
+describe("RealEstate + Escrow", () => {
   const NFT_ID = 1;
-  const PRICE = 10;
-  const ESCROW = 5;
+  const PRICE = "10";
+  const ESCROW = "5";
+  const ZERO_ADDRESS = ethers.constants.AddressZero;
 
-  let seller, buyer, inspector, lender, stranger;
-  let realEstate, escrow;
+  let seller;
+  let buyer;
+  let inspector;
+  let stranger;
+  let other;
+  let realEstate;
+  let escrow;
 
-  // --- helper ---
-  const list = () =>
-    send(
-      escrow
-        .connect(seller)
-        .list(NFT_ID, buyer.address, parseEther(String(PRICE)), parseEther(String(ESCROW)))
-    );
-  const deposit = (amount) =>
-    send(escrow.connect(buyer).depositEarnest(NFT_ID, { value: parseEther(String(amount)) }));
-  const loan = (amount) =>
-    send(escrow.connect(lender).depositLoan(NFT_ID, { value: parseEther(String(amount)) }));
-  const approveAll = async () => {
-    for (const s of [buyer, seller, lender]) {
-      await send(escrow.connect(s).approveSale(NFT_ID));
-    }
+  const eth = (value) => ethers.utils.parseEther(String(value));
+  const balanceOf = async (address) => ethers.BigNumber.from(
+    await ethers.provider.getBalance(address)
+  );
+
+  const mintProperty = async (signer = seller, tokenURI = "ipfs://test/1.json") => {
+    const tx = await realEstate.connect(signer).mint(tokenURI);
+    const receipt = await tx.wait();
+    const transferEvent = receipt.events.find((event) => event.event === "Transfer");
+    return transferEvent.args.tokenId;
   };
 
+  const approveEscrow = async (tokenId = NFT_ID, signer = seller) => {
+    await realEstate.connect(signer).approve(escrow.address, tokenId);
+  };
+
+  const listProperty = async (
+    tokenId = NFT_ID,
+    price = PRICE,
+    deposit = ESCROW,
+    signer = seller
+  ) => escrow.connect(signer).list(tokenId, eth(price), eth(deposit));
+
+  const depositDeposit = async (amount, signer = buyer, tokenId = NFT_ID) =>
+    escrow.connect(signer).depositEarnest(tokenId, { value: eth(amount) });
+
+  const passInspection = async (tokenId = NFT_ID, passed = true) =>
+    escrow.connect(inspector).updateInspectionStatus(tokenId, passed);
+
+  const approveSale = async (tokenId = NFT_ID) =>
+    escrow.connect(seller).approveSale(tokenId);
+
   beforeEach(async () => {
-    [seller, buyer, inspector, lender, stranger] = await ethers.getSigners();
+    [seller, buyer, inspector, stranger, other] = await ethers.getSigners();
 
     const RealEstate = await ethers.getContractFactory("RealEstate");
     realEstate = await RealEstate.deploy();
-    await waitDeploy(realEstate);
-    await send(realEstate.connect(seller).mint("ipfs://test/1.json"));
+    await realEstate.deployed();
 
     const Escrow = await ethers.getContractFactory("Escrow");
-    escrow = await Escrow.deploy(
-      addressOf(realEstate), seller.address, inspector.address, lender.address
-    );
-    await waitDeploy(escrow);
+    escrow = await Escrow.deploy(realEstate.address, inspector.address);
+    await escrow.deployed();
 
-    await send(realEstate.connect(seller).approve(addressOf(escrow), NFT_ID));
+    await mintProperty(seller);
+    await approveEscrow();
   });
 
-  describe("list", () => {
-    it("chuyển NFT vào Escrow và lưu thông tin", async () => {
-      await list();
-      assert.strictEqual(await realEstate.ownerOf(NFT_ID), addressOf(escrow));
-      assert.strictEqual(await escrow.isListed(NFT_ID), true);
-      assert.strictEqual(big(await escrow.purchasePrice(NFT_ID)), eth(PRICE));
-      assert.strictEqual(big(await escrow.escrowAmount(NFT_ID)), eth(ESCROW));
-      assert.strictEqual(await escrow.buyer(NFT_ID), buyer.address);
+  describe("Mint / listing", () => {
+    it("mint cấp NFT cho người gọi và lưu tokenURI", async () => {
+      expect(await realEstate.ownerOf(NFT_ID)).to.equal(seller.address);
+      expect(await realEstate.totalSupply()).to.equal(1);
+      expect(await realEstate.tokenURI(NFT_ID)).to.equal("ipfs://test/1.json");
+
+      const secondId = await mintProperty(seller, "ipfs://test/2.json");
+      expect(secondId).to.equal(2);
+      expect(await realEstate.totalSupply()).to.equal(2);
     });
 
-    it("chỉ seller được list", async () => {
-      await expectRevert(
-        escrow.connect(stranger).list(NFT_ID, buyer.address, parseEther("10"), parseEther("5")),
-        "Only seller"
-      );
+    it("seller list NFT: chuyển NFT vào escrow và lưu thông tin", async () => {
+      await expect(listProperty())
+        .to.emit(realEstate, "Transfer")
+        .withArgs(seller.address, escrow.address, NFT_ID);
+
+      expect(await realEstate.ownerOf(NFT_ID)).to.equal(escrow.address);
+      expect(await escrow.isListed(NFT_ID)).to.equal(true);
+      expect(await escrow.sellerOf(NFT_ID)).to.equal(seller.address);
+      expect(await escrow.purchasePrice(NFT_ID)).to.equal(eth(PRICE));
+      expect(await escrow.escrowAmount(NFT_ID)).to.equal(eth(ESCROW));
+      expect(await escrow.buyer(NFT_ID)).to.equal(ZERO_ADDRESS);
+      expect(await escrow.buyerDeposit(NFT_ID)).to.equal(0);
+    });
+
+    it("chỉ chủ NFT được list", async () => {
+      await expect(
+        listProperty(NFT_ID, PRICE, ESCROW, stranger)
+      ).to.be.revertedWith("Only NFT owner can list");
     });
 
     it("không cho list trùng", async () => {
-      await list();
-      await expectRevert(list(), "NFT is already listed");
+      await listProperty();
+      await expect(listProperty()).to.be.revertedWith("NFT is already listed");
     });
 
-    it("từ chối buyer rỗng và tiền cọc lớn hơn giá", async () => {
-      const zero = "0x0000000000000000000000000000000000000000";
-      await expectRevert(
-        escrow.connect(seller).list(NFT_ID, zero, parseEther("10"), parseEther("5")),
-        "Buyer address cannot be zero"
+    it("từ chối giá bán bằng 0, cọc bằng 0 và cọc lớn hơn giá", async () => {
+      await expect(listProperty(NFT_ID, "0", ESCROW)).to.be.revertedWith(
+        "Purchase price must be greater than zero"
       );
-      await expectRevert(
-        escrow.connect(seller).list(NFT_ID, buyer.address, parseEther("10"), parseEther("11")),
+      await expect(listProperty(NFT_ID, PRICE, "0")).to.be.revertedWith(
+        "Escrow amount must be greater than zero"
+      );
+      await expect(listProperty(NFT_ID, PRICE, "11")).to.be.revertedWith(
         "Escrow amount cannot exceed purchase price"
       );
     });
   });
 
-  describe("deposit", () => {
-    beforeEach(list);
-
-    it("buyer cọc đủ thì contract nhận tiền", async () => {
-      await deposit(ESCROW);
-      assert.strictEqual(big(await escrow.getBalance()), eth(ESCROW));
-      assert.strictEqual(big(await escrow.buyerDeposit(NFT_ID)), eth(ESCROW));
+  describe("Deposit", () => {
+    beforeEach(async () => {
+      await listProperty();
     });
 
-    it("từ chối cọc thiếu", async () => {
-      await expectRevert(deposit(2), "Deposit below escrow amount");
+    it("cọc đủ ngay lần đầu", async () => {
+      await depositDeposit(ESCROW);
+
+      expect(await escrow.buyer(NFT_ID)).to.equal(buyer.address);
+      expect(await escrow.buyerDeposit(NFT_ID)).to.equal(eth(ESCROW));
+      expect(await escrow.paymentCompleted(NFT_ID)).to.equal(false);
+      expect(await escrow.getBalance()).to.equal(eth(ESCROW));
     });
 
-    it("người không phải buyer không cọc được", async () => {
-      await expectRevert(
-        escrow.connect(stranger).depositEarnest(NFT_ID, { value: parseEther("5") }),
-        "Only buyer"
+    it("cọc thiếu lần đầu và nạp bổ sung (không cần seller approve)", async () => {
+      await expect(depositDeposit("2"))
+        .to.emit(escrow, "DepositMade")
+        .withArgs(NFT_ID, buyer.address, eth("2"), eth("2"));
+
+      expect(await escrow.buyer(NFT_ID)).to.equal(buyer.address);
+      expect(await escrow.buyerDeposit(NFT_ID)).to.equal(eth("2"));
+
+      // Seller chưa thể approve vì tổng cọc < escrowAmount.
+      await expect(approveSale()).to.be.revertedWith(
+        "Buyer deposit not confirmed"
+      );
+
+      // Buyer tự nạp thêm, không bị chặn bởi approve của seller.
+      await depositDeposit("3");
+      expect(await escrow.buyerDeposit(NFT_ID)).to.equal(eth(ESCROW));
+
+      // Đủ mức cọc thì seller approve được.
+      await expect(approveSale()).to.emit(escrow, "SaleApproved").withArgs(
+        NFT_ID,
+        seller.address
+      );
+      expect(await escrow.approval(NFT_ID, seller.address)).to.equal(true);
+    });
+
+    it("từ chối cọc bằng 0", async () => {
+      await expect(depositDeposit("0")).to.be.revertedWith(
+        "Deposit must be greater than zero"
+      );
+      expect(await escrow.buyer(NFT_ID)).to.equal(ZERO_ADDRESS);
+      expect(await escrow.buyerDeposit(NFT_ID)).to.equal(0);
+    });
+
+    it("cho phép cọc vượt escrowAmount nhưng không vượt giá bán", async () => {
+      await depositDeposit("6");
+      expect(await escrow.buyerDeposit(NFT_ID)).to.equal(eth("6"));
+
+      await expect(depositDeposit("5")).to.be.revertedWith(
+        "Deposit exceeds purchase price"
+      );
+
+      // Nạp đúng phần còn lại thì đủ giá và đánh dấu đã thanh toán.
+      await depositDeposit("4");
+      expect(await escrow.buyerDeposit(NFT_ID)).to.equal(eth(PRICE));
+      expect(await escrow.paymentCompleted(NFT_ID)).to.equal(true);
+
+      await expect(depositDeposit("1")).to.be.revertedWith(
+        "Payment already completed"
       );
     });
 
-    it("chỉ lender được nạp tiền vay", async () => {
-      await loan(PRICE - ESCROW);
-      assert.strictEqual(big(await escrow.lenderDeposit(NFT_ID)), eth(PRICE - ESCROW));
-      await expectRevert(
-        escrow.connect(stranger).depositLoan(NFT_ID, { value: parseEther("5") }),
-        "Only lender"
+    it("người khác không thể nạp khi giao dịch đã có buyer", async () => {
+      await depositDeposit("2");
+      await expect(depositDeposit("1", stranger)).to.be.revertedWith(
+        "Only buyer can call this method"
+      );
+      expect(await escrow.buyerDeposit(NFT_ID)).to.equal(eth("2"));
+    });
+
+    it("buyer nạp đủ và seller approve", async () => {
+      await depositDeposit(ESCROW);
+      await depositDeposit("5");
+
+      expect(await escrow.buyerDeposit(NFT_ID)).to.equal(eth(PRICE));
+      expect(await escrow.paymentCompleted(NFT_ID)).to.equal(true);
+
+      await approveSale();
+      expect(await escrow.approval(NFT_ID, seller.address)).to.equal(true);
+    });
+
+    it("buyer vẫn có thể nạp tiếp sau khi seller đã approve", async () => {
+      await depositDeposit(ESCROW);
+      await approveSale();
+
+      await expect(depositDeposit("5")).to.not.be.reverted;
+      expect(await escrow.buyerDeposit(NFT_ID)).to.equal(eth(PRICE));
+    });
+
+    it("từ chối cọc khi NFT chưa list", async () => {
+      const otherId = await mintProperty(other);
+      await expect(
+        depositDeposit("1", buyer, otherId)
+      ).to.be.revertedWith("NFT not listed");
+    });
+  });
+
+  describe("Inspection", () => {
+    beforeEach(async () => {
+      await listProperty();
+    });
+
+    it("chỉ inspector được cập nhật, cần có buyer", async () => {
+      await expect(passInspection()).to.be.revertedWith("No buyer yet");
+
+      await depositDeposit(ESCROW);
+
+      await expect(
+        escrow.connect(stranger).updateInspectionStatus(NFT_ID, true)
+      ).to.be.revertedWith("Only inspector can call this method");
+
+      await passInspection(NFT_ID, true);
+      expect(await escrow.inspectionPassed(NFT_ID)).to.equal(true);
+
+      await passInspection(NFT_ID, false);
+      expect(await escrow.inspectionPassed(NFT_ID)).to.equal(false);
+    });
+  });
+
+  describe("Approve", () => {
+    beforeEach(async () => {
+      await listProperty();
+    });
+
+    it("chỉ seller được approve", async () => {
+      await depositDeposit(ESCROW);
+
+      for (const signer of [buyer, inspector, stranger]) {
+        await expect(
+          escrow.connect(signer).approveSale(NFT_ID)
+        ).to.be.revertedWith("Only seller can approve");
+      }
+    });
+
+    it("không approve được khi chưa có buyer hoặc chưa đủ cọc", async () => {
+      await expect(approveSale()).to.be.revertedWith("No buyer yet");
+
+      await depositDeposit("4");
+      await expect(approveSale()).to.be.revertedWith(
+        "Buyer deposit not confirmed"
       );
     });
   });
 
-  describe("inspection và approve", () => {
-    beforeEach(list);
-
-    it("chỉ inspector cập nhật kiểm định", async () => {
-      await send(escrow.connect(inspector).updateInspectionStatus(NFT_ID, true));
-      assert.strictEqual(await escrow.inspectionPassed(NFT_ID), true);
-      await expectRevert(
-        escrow.connect(stranger).updateInspectionStatus(NFT_ID, true),
-        "Only inspector"
-      );
+  describe("Finalize", () => {
+    beforeEach(async () => {
+      await listProperty();
     });
 
-    it("chỉ buyer, seller, lender được phê duyệt", async () => {
-      await expectRevert(
-        escrow.connect(stranger).approveSale(NFT_ID),
-        "Not a party of this sale"
-      );
+    const prepareFinalize = async () => {
+      await depositDeposit(ESCROW);
+      await depositDeposit("5");
+      await passInspection(NFT_ID, true);
+      await approveSale();
+    };
+
+    it("hoàn tất: NFT về buyer, seller nhận đúng giá, escrow sạch", async () => {
+      await prepareFinalize();
+
+      const sellerBefore = await balanceOf(seller.address);
+
+      await expect(escrow.connect(inspector).finalizeSale(NFT_ID))
+        .to.emit(escrow, "SellerPaid")
+        .withArgs(NFT_ID, seller.address, eth(PRICE));
+
+      const sellerAfter = await balanceOf(seller.address);
+
+      expect(sellerAfter.sub(sellerBefore)).to.equal(eth(PRICE));
+      expect(await realEstate.ownerOf(NFT_ID)).to.equal(buyer.address);
+      expect(await escrow.getBalance()).to.equal(0);
+      expect(await escrow.isListed(NFT_ID)).to.equal(false);
+      expect(await escrow.saleCompleted(NFT_ID)).to.equal(true);
+      expect(await escrow.completedBuyer(NFT_ID)).to.equal(buyer.address);
+      expect(await escrow.completedSeller(NFT_ID)).to.equal(seller.address);
+      expect(await escrow.buyerDeposit(NFT_ID)).to.equal(0);
+      expect(await escrow.sellerOf(NFT_ID)).to.equal(ZERO_ADDRESS);
+    });
+
+    it("chỉ inspector được finalize", async () => {
+      await prepareFinalize();
+
+      for (const signer of [seller, buyer, stranger]) {
+        await expect(
+          escrow.connect(signer).finalizeSale(NFT_ID)
+        ).to.be.revertedWith("Only inspector can finalize");
+      }
+    });
+
+    it("từ chối khi inspection chưa đạt", async () => {
+      await depositDeposit(PRICE);
+      await approveSale();
+      await expect(
+        escrow.connect(inspector).finalizeSale(NFT_ID)
+      ).to.be.revertedWith("Inspection not passed");
+    });
+
+    it("từ chối khi seller chưa approve", async () => {
+      await depositDeposit(PRICE);
+      await passInspection(NFT_ID, true);
+      await expect(
+        escrow.connect(inspector).finalizeSale(NFT_ID)
+      ).to.be.revertedWith("Seller not approved");
+    });
+
+    it("từ chối khi chưa thanh toán đủ giá", async () => {
+      await depositDeposit(ESCROW);
+      await passInspection(NFT_ID, true);
+      await approveSale();
+      await expect(
+        escrow.connect(inspector).finalizeSale(NFT_ID)
+      ).to.be.revertedWith("Insufficient funds");
+    });
+
+    it("từ chối finalize khi chưa có buyer", async () => {
+      await expect(
+        escrow.connect(inspector).finalizeSale(NFT_ID)
+      ).to.be.revertedWith("No buyer yet");
     });
   });
 
-  describe("finalize", () => {
-    beforeEach(list);
-
-    it("hoàn tất: NFT về buyer, seller nhận đúng giá", async () => {
-      await deposit(ESCROW);
-      await loan(PRICE - ESCROW);
-      await send(escrow.connect(inspector).updateInspectionStatus(NFT_ID, true));
-      await approveAll();
-
-      const before = await balanceOf(seller.address);
-      await send(escrow.connect(stranger).finalizeSale(NFT_ID)); // người gọi trả gas
-      const after = await balanceOf(seller.address);
-
-      assert.strictEqual(after - before, eth(PRICE));
-      assert.strictEqual(await realEstate.ownerOf(NFT_ID), buyer.address);
-      assert.strictEqual(big(await escrow.getBalance()), 0n);
-      assert.strictEqual(await escrow.isListed(NFT_ID), false);
+  describe("Cancel", () => {
+    beforeEach(async () => {
+      await listProperty();
     });
 
-    it("hoàn lại tiền dư cho buyer", async () => {
-      await deposit(ESCROW);
-      await loan(8); // tổng 13, giá 10 -> dư 3
-      await send(escrow.connect(inspector).updateInspectionStatus(NFT_ID, true));
-      await approveAll();
+    it("buyer hủy: hoàn tiền và trả NFT về seller", async () => {
+      await depositDeposit("2");
 
-      const before = await balanceOf(buyer.address);
-      await send(escrow.connect(stranger).finalizeSale(NFT_ID));
-      const after = await balanceOf(buyer.address);
+      await expect(escrow.connect(buyer).cancelSale(NFT_ID))
+        .to.emit(escrow, "BuyerRefunded")
+        .withArgs(NFT_ID, buyer.address, eth("2"));
 
-      assert.strictEqual(after - before, eth(3));
+      expect(await escrow.getBalance()).to.equal(0);
+      expect(await realEstate.ownerOf(NFT_ID)).to.equal(seller.address);
+      expect(await escrow.isListed(NFT_ID)).to.equal(false);
+      expect(await escrow.cancellationReason(NFT_ID)).to.equal(2);
+      expect(await escrow.buyerDeposit(NFT_ID)).to.equal(0);
     });
 
-    it("từ chối khi kiểm định chưa đạt", async () => {
-      await deposit(ESCROW);
-      await loan(PRICE - ESCROW);
-      await approveAll();
-      await expectRevert(escrow.finalizeSale(NFT_ID), "Inspection not passed");
-    });
-
-    it("từ chối khi thiếu phê duyệt", async () => {
-      await deposit(ESCROW);
-      await loan(PRICE - ESCROW);
-      await send(escrow.connect(inspector).updateInspectionStatus(NFT_ID, true));
-      await send(escrow.connect(buyer).approveSale(NFT_ID));
-      await send(escrow.connect(seller).approveSale(NFT_ID));
-      await expectRevert(escrow.finalizeSale(NFT_ID), "Lender not approved");
-    });
-
-    it("từ chối khi thiếu tiền", async () => {
-      await deposit(ESCROW); // chưa có tiền vay
-      await send(escrow.connect(inspector).updateInspectionStatus(NFT_ID, true));
-      await approveAll();
-      await expectRevert(escrow.finalizeSale(NFT_ID), "Insufficient funds");
-    });
-  });
-
-  describe("cancel", () => {
-    beforeEach(list);
-
-    it("hoàn tiền cả hai bên và trả NFT về seller", async () => {
-      await deposit(ESCROW);
-      await loan(PRICE - ESCROW);
-      await send(escrow.connect(inspector).updateInspectionStatus(NFT_ID, false));
-
+    it("seller hủy: buyer nhận lại đúng tiền cọc", async () => {
+      await depositDeposit(ESCROW);
       const buyerBefore = await balanceOf(buyer.address);
-      const lenderBefore = await balanceOf(lender.address);
-      await send(escrow.connect(seller).cancelSale(NFT_ID));
 
-      assert.strictEqual((await balanceOf(buyer.address)) - buyerBefore, eth(ESCROW));
-      assert.strictEqual((await balanceOf(lender.address)) - lenderBefore, eth(PRICE - ESCROW));
-      assert.strictEqual(await realEstate.ownerOf(NFT_ID), seller.address);
-      assert.strictEqual(big(await escrow.getBalance()), 0n);
-      assert.strictEqual(await escrow.isListed(NFT_ID), false);
+      await escrow.connect(seller).cancelSale(NFT_ID);
+
+      const buyerAfter = await balanceOf(buyer.address);
+      expect(buyerAfter.sub(buyerBefore)).to.equal(eth(ESCROW));
+      expect(await realEstate.ownerOf(NFT_ID)).to.equal(seller.address);
+      expect(await escrow.cancellationReason(NFT_ID)).to.equal(1);
+    });
+
+    it("inspector hủy khi inspection chưa đạt", async () => {
+      await depositDeposit(ESCROW);
+      await passInspection(NFT_ID, false);
+      const buyerBefore = await balanceOf(buyer.address);
+
+      await escrow.connect(inspector).cancelSale(NFT_ID);
+
+      const buyerAfter = await balanceOf(buyer.address);
+      expect(buyerAfter.sub(buyerBefore)).to.equal(eth(ESCROW));
+      expect(await escrow.cancellationReason(NFT_ID)).to.equal(3);
+      expect(await realEstate.ownerOf(NFT_ID)).to.equal(seller.address);
     });
 
     it("người ngoài không được hủy", async () => {
-      await expectRevert(escrow.connect(stranger).cancelSale(NFT_ID), "Not authorized");
+      await depositDeposit(ESCROW);
+      await expect(
+        escrow.connect(stranger).cancelSale(NFT_ID)
+      ).to.be.revertedWith("Not authorized");
     });
 
-    it("không hủy được khi kiểm định đã đạt", async () => {
-      await send(escrow.connect(inspector).updateInspectionStatus(NFT_ID, true));
-      await expectRevert(
-        escrow.connect(seller).cancelSale(NFT_ID),
-        "Inspection already passed"
-      );
+    it("không hủy được khi inspection đã đạt", async () => {
+      await depositDeposit(ESCROW);
+      await passInspection(NFT_ID, true);
+      await expect(
+        escrow.connect(buyer).cancelSale(NFT_ID)
+      ).to.be.revertedWith("Inspection already passed");
     });
 
-    it("sau khi hủy có thể niêm yết lại (dữ liệu cũ đã xóa)", async () => {
-      await send(escrow.connect(seller).cancelSale(NFT_ID));
-      assert.strictEqual(await escrow.inspectionPassed(NFT_ID), false);
-      await send(realEstate.connect(seller).approve(addressOf(escrow), NFT_ID));
-      await list();
-      assert.strictEqual(await escrow.isListed(NFT_ID), true);
+    it("không hủy được khi seller đã approve", async () => {
+      await depositDeposit(ESCROW);
+      await approveSale();
+      await expect(
+        escrow.connect(buyer).cancelSale(NFT_ID)
+      ).to.be.revertedWith("Sale already approved");
+    });
+
+    it("seller có thể hủy trước khi có buyer", async () => {
+      await escrow.connect(seller).cancelSale(NFT_ID);
+      expect(await escrow.isListed(NFT_ID)).to.equal(false);
+      expect(await realEstate.ownerOf(NFT_ID)).to.equal(seller.address);
+      expect(await escrow.cancellationReason(NFT_ID)).to.equal(1);
+    });
+
+    it("có thể list lại sau khi hủy và dữ liệu cũ đã được xóa", async () => {
+      await depositDeposit("2");
+      await escrow.connect(buyer).cancelSale(NFT_ID);
+
+      expect(await escrow.inspectionPassed(NFT_ID)).to.equal(false);
+      expect(await escrow.approval(NFT_ID, seller.address)).to.equal(false);
+
+      await approveEscrow();
+      await listProperty(NFT_ID, "12", "6");
+      expect(await escrow.isListed(NFT_ID)).to.equal(true);
+      expect(await escrow.purchasePrice(NFT_ID)).to.equal(eth("12"));
+      expect(await escrow.escrowAmount(NFT_ID)).to.equal(eth("6"));
+      expect(await escrow.buyer(NFT_ID)).to.equal(ZERO_ADDRESS);
+    });
+  });
+
+  describe("Quản lý tài liệu", () => {
+    const addDocument = (
+      tokenId = NFT_ID,
+      signer = seller,
+      cid = "QmFileCid",
+      metadataCid = "QmMetadataCid",
+      name = "Sổ hồng"
+    ) =>
+      realEstate
+        .connect(signer)
+        .addDocument(
+          tokenId,
+          cid,
+          metadataCid,
+          name,
+          "Mô tả tài liệu",
+          "application/pdf",
+          1024
+        );
+
+    it("chủ NFT thêm tài liệu và đọc lại đúng dữ liệu", async () => {
+      await expect(addDocument()).to.emit(realEstate, "DocumentAdded");
+
+      const docs = await realEstate.getPropertyDocuments(NFT_ID);
+      expect(docs.cids[0]).to.equal("QmFileCid");
+      expect(docs.metadataCids[0]).to.equal("QmMetadataCid");
+      expect(docs.names[0]).to.equal("Sổ hồng");
+      expect(docs.descriptions[0]).to.equal("Mô tả tài liệu");
+      expect(docs.fileTypes[0]).to.equal("application/pdf");
+      expect(docs.fileSizes[0]).to.equal(1024);
+      expect(docs.uploadedBys[0]).to.equal(seller.address);
+      expect(docs.uploadedAts[0]).to.be.gt(0);
+      expect(await realEstate.propertyDocumentCount(NFT_ID)).to.equal(1);
+    });
+
+    it("nhiều tài liệu được lưu theo đúng thứ tự", async () => {
+      await addDocument(NFT_ID, seller, "Qm1", "QmMeta1", "Tài liệu 1");
+      await addDocument(NFT_ID, seller, "Qm2", "QmMeta2", "Tài liệu 2");
+
+      const docs = await realEstate.getPropertyDocuments(NFT_ID);
+      expect(docs.cids.length).to.equal(2);
+      expect(docs.cids[0]).to.equal("Qm1");
+      expect(docs.cids[1]).to.equal("Qm2");
+      expect(await realEstate.propertyDocumentCount(NFT_ID)).to.equal(2);
+    });
+
+    it("không cho người không sở hữu thêm tài liệu", async () => {
+      await expect(
+        addDocument(NFT_ID, stranger)
+      ).to.be.revertedWith("Only owner can add document.");
+    });
+
+    it("từ chối CID rỗng hoặc tên tài liệu rỗng", async () => {
+      await expect(
+        addDocument(NFT_ID, seller, "", "QmMeta")
+      ).to.be.revertedWith("CID cannot be empty.");
+      await expect(
+        addDocument(NFT_ID, seller, "QmFile", "QmMeta", "")
+      ).to.be.revertedWith("Document name cannot be empty.");
+    });
+
+    it("sau khi chuyển NFT, chủ mới mới được thêm tài liệu", async () => {
+      await realEstate
+        .connect(seller)
+        .transferFrom(seller.address, buyer.address, NFT_ID);
+
+      await expect(
+        addDocument(NFT_ID, seller)
+      ).to.be.revertedWith("Only owner can add document.");
+
+      await addDocument(NFT_ID, buyer, "QmBuyer", "QmBuyerMeta", "Tài liệu buyer");
+      const docs = await realEstate.getPropertyDocuments(NFT_ID);
+      expect(docs.cids[0]).to.equal("QmBuyer");
+      expect(docs.uploadedBys[0]).to.equal(buyer.address);
+    });
+
+    it("seller thêm tài liệu qua Escrow khi NFT đang được niêm yết", async () => {
+      await listProperty();
+
+      await expect(
+        escrow
+          .connect(seller)
+          .addPropertyDocument(
+            NFT_ID,
+            "QmListedFile",
+            "QmListedMeta",
+            "Tài liệu khi đang list",
+            "Mô tả",
+            "application/pdf",
+            2048
+          )
+      )
+        .to.emit(realEstate, "DocumentAdded");
+
+      const docs = await realEstate.getPropertyDocuments(NFT_ID);
+      expect(docs.cids[0]).to.equal("QmListedFile");
+      expect(docs.uploadedBys[0]).to.equal(seller.address);
+      expect(docs.fileSizes[0]).to.equal(2048);
+    });
+
+    it("chỉ seller được thêm tài liệu qua Escrow", async () => {
+      await listProperty();
+
+      for (const signer of [buyer, inspector, stranger]) {
+        await expect(
+          escrow
+            .connect(signer)
+            .addPropertyDocument(
+              NFT_ID,
+              "QmX",
+              "QmY",
+              "Tài liệu",
+              "",
+              "application/pdf",
+              1
+            )
+        ).to.be.revertedWith("Only seller can add document");
+      }
+    });
+
+    it("không thêm tài liệu qua Escrow khi NFT chưa list", async () => {
+      await expect(
+        escrow
+          .connect(seller)
+          .addPropertyDocument(
+            NFT_ID,
+            "QmX",
+            "QmY",
+            "Tài liệu",
+            "",
+            "application/pdf",
+            1
+          )
+      ).to.be.revertedWith("NFT not listed");
     });
   });
 });

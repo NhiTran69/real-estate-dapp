@@ -39,9 +39,8 @@ async function exportAbi(name) {
 }
 
 async function main() {
-  const [seller, buyer] = await ethers.getSigners();
-  const inspectorAddress =
-    "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
+  const [seller, buyer, inspector] = await ethers.getSigners();
+  const inspectorAddress = inspector.address;
   const { chainId } = await ethers.provider.getNetwork();
   console.log(`Network chainId: ${chainId}`);
 

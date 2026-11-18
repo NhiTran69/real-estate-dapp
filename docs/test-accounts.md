@@ -9,8 +9,8 @@
 | 0 | **Seller** | `0xf39F...2266` | Người bán, deploy contract, sở hữu 3 NFT ban đầu |
 | 1 | **Buyer** | `0x7099...79C8` | Người mua, đặt cọc và phê duyệt |
 | 2 | **Inspector** | `0x3C44...93BC` | Người kiểm định bất động sản |
-| 3 | **Lender** | `0x90F7...b906` | Bên cho vay, nạp tiền bằng depositLoan(id) |
-| 4 | **Dự phòng** | `0x15d3...6A65` | Tài khoản thêm để thử nghiệm |
+| 3 | **Dự phòng 2** | `0x90F7...b906` | Tài khoản thêm để thử nghiệm (không còn vai trò lender) |
+| 4 | **Dự phòng 3** | `0x15d3...6A65` | Tài khoản thêm để thử nghiệm |
 
 ## Chi tiết từng tài khoản
 
@@ -47,7 +47,7 @@
 0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a
 ```
 
-### Tài khoản 3 — Lender
+### Tài khoản 3 — Dự phòng 2
 
 **Địa chỉ**
 ```
@@ -58,7 +58,7 @@
 0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6
 ```
 
-### Tài khoản 4 — Dự phòng
+### Tài khoản 4 — Dự phòng 3
 
 **Địa chỉ**
 ```

@@ -6,10 +6,10 @@ const path = require("path");
 const { ethers } = hre;
 
 const ROLES = [
-  { name: "Seller", note: "Người bán, deploy contract, sở hữu 3 NFT ban đầu" },
-  { name: "Buyer", note: "Người mua, đặt cọc và phê duyệt" },
-  { name: "Inspector", note: "Người kiểm định bất động sản" },
-  { name: "Lender", note: "Bên cho vay, nạp tiền bằng depositLoan(id)" },
+  { name: "Seller", note: "Người bán, deploy contract, sở hữu NFT ban đầu" },
+  { name: "Buyer", note: "Người mua, đặt cọc nhiều lần, thanh toán phần còn lại" },
+  { name: "Inspector", note: "Người kiểm định, độc lập với seller" },
+  { name: "Stranger", note: "Tài khoản ngoài giao dịch, dùng để test phân quyền" },
   { name: "Dự phòng", note: "Tài khoản thêm để thử nghiệm" },
 ];
 

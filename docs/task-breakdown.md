@@ -1,5 +1,9 @@
 # Bảng phân công dự án Real Estate DApp
 
+> **Cập nhật:** Kế hoạch dưới đây là bản gốc. Thiết kế hiện tại đã bỏ vai trò
+> `lender` và `depositLoan`; hành vi thực tế xem tại `contracts/Escrow.sol`,
+> `test/Escrow.js` và `docs/test-accounts.md`.
+
 ## Cấu trúc thư mục thống nhất
 
 ```text

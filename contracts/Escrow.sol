@@ -4,6 +4,21 @@ pragma solidity ^0.8.0;
 // Interface tối thiểu của ERC721 để Escrow có thể chuyển NFT.
 interface IERC721 {
     function transferFrom(address _from, address _to, uint256 _tokenId) external;
+
+    function ownerOf(uint256 _tokenId) external view returns (address);
+}
+
+interface IRealEstateDocuments {
+    function addDocumentFor(
+        uint256 _tokenId,
+        string memory _cid,
+        string memory _metadataCid,
+        string memory _name,
+        string memory _description,
+        string memory _fileType,
+        uint256 _fileSize,
+        address _uploadedBy
+    ) external;
 }
 
 contract Escrow {
@@ -37,6 +52,13 @@ contract Escrow {
         address indexed seller,
         uint256 amount
     );
+    event DepositMade(
+        uint256 indexed tokenId,
+        address indexed buyer,
+        uint256 amount,
+        uint256 totalDeposit
+    );
+    event SaleApproved(uint256 indexed tokenId, address indexed seller);
 
     modifier onlyBuyer(uint256 _nftID) {
         require(msg.sender == buyer[_nftID], "Only buyer can call this method");
@@ -55,6 +77,12 @@ contract Escrow {
 
     function list(uint256 _nftID, uint256 _purchasePrice, uint256 _escrowAmount) public {
         require(!isListed[_nftID], "NFT is already listed");
+        require(
+            IERC721(nftAddress).ownerOf(_nftID) == msg.sender,
+            "Only NFT owner can list"
+        );
+        require(_purchasePrice > 0, "Purchase price must be greater than zero");
+        require(_escrowAmount > 0, "Escrow amount must be greater than zero");
         require(_escrowAmount <= _purchasePrice, "Escrow amount cannot exceed purchase price");
 
         // Chuyển NFT từ seller sang hợp đồng Escrow
@@ -66,38 +94,76 @@ contract Escrow {
         cancellationReason[_nftID] = 0;
         completedBuyer[_nftID] = address(0);
         completedSeller[_nftID] = address(0);
+        buyerDeposit[_nftID] = 0;
+        inspectionPassed[_nftID] = false;
         sellerOf[_nftID] = payable(msg.sender);
         purchasePrice[_nftID] = _purchasePrice;
         escrowAmount[_nftID] = _escrowAmount;
     }
 
+    /**
+     * @dev Buyer nạp tiền cọc. Có thể nạp nhiều lần cho tới khi đủ giá bán.
+     * Buyer đầu tiên sẽ trở thành buyer chính thức của giao dịch.
+     * Việc nạp thêm không phụ thuộc vào approve của seller, tránh deadlock:
+     * seller chỉ approve khi tổng cọc đã đạt escrowAmount.
+     */
     function depositEarnest(uint256 _nftID) public payable {
         require(isListed[_nftID], "NFT not listed");
+        require(!paymentCompleted[_nftID], "Payment already completed");
+        require(msg.value > 0, "Deposit must be greater than zero");
 
-        if (buyer[_nftID] == address(0)) {
+        address currentBuyer = buyer[_nftID];
+        if (currentBuyer == address(0)) {
             buyer[_nftID] = msg.sender;
         } else {
-            require(msg.sender == buyer[_nftID], "Only buyer can call this method");
-            require(
-                approval[_nftID][sellerOf[_nftID]],
-                "Seller must approve before additional deposit"
-            );
+            require(msg.sender == currentBuyer, "Only buyer can call this method");
         }
 
-        require(msg.value > 0, "Deposit must be greater than zero");
-        require(!paymentCompleted[_nftID], "Payment already completed");
+        uint256 newDeposit = buyerDeposit[_nftID] + msg.value;
         require(
-            buyerDeposit[_nftID] + msg.value <= purchasePrice[_nftID],
+            newDeposit <= purchasePrice[_nftID],
             "Deposit exceeds purchase price"
         );
-        buyerDeposit[_nftID] += msg.value;
-        if (buyerDeposit[_nftID] == purchasePrice[_nftID]) {
+
+        buyerDeposit[_nftID] = newDeposit;
+        if (newDeposit == purchasePrice[_nftID]) {
             paymentCompleted[_nftID] = true;
         }
+
+        emit DepositMade(_nftID, buyer[_nftID], msg.value, newDeposit);
     }
 
     function getBalance() public view returns (uint256) {
         return address(this).balance;
+    }
+
+    /**
+     * @dev Seller ghi tài liệu cho NFT đang được Escrow giữ.
+     * RealEstate.addDocument yêu cầu msg.sender là owner; vì vậy Escrow forward
+     * và dùng addDocumentFor để giữ đúng uploadedBy là seller.
+     */
+    function addPropertyDocument(
+        uint256 _nftID,
+        string memory _cid,
+        string memory _metadataCid,
+        string memory _name,
+        string memory _description,
+        string memory _fileType,
+        uint256 _fileSize
+    ) public {
+        require(isListed[_nftID], "NFT not listed");
+        require(msg.sender == sellerOf[_nftID], "Only seller can add document");
+
+        IRealEstateDocuments(nftAddress).addDocumentFor(
+            _nftID,
+            _cid,
+            _metadataCid,
+            _name,
+            _description,
+            _fileType,
+            _fileSize,
+            msg.sender
+        );
     }
 
     
@@ -120,6 +186,7 @@ contract Escrow {
             "Buyer deposit not confirmed"
         );
         approval[_nftID][msg.sender] = true;
+        emit SaleApproved(_nftID, msg.sender);
     }
 
     function finalizeSale(uint256 _nftID) public {

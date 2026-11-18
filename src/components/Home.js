@@ -1,6 +1,12 @@
-import Card from "./Card";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ethers } from "ethers";
+import Card from "./Card";
+import DocumentForm from "./DocumentForm";
+import DocumentList from "./DocumentList";
+import ContactAgentForm from "./ContactAgentForm";
+import { isIPFSConfigured, getIPFSUrl } from "../utils/ipfs";
+
+const ZERO_ADDRESS = ethers.constants.AddressZero.toLowerCase();
 
 function Home({
   properties,
@@ -8,147 +14,308 @@ function Home({
   onSelectProperty,
   onClose,
   escrow,
+  realEstate,
   account,
+  onRefreshProperties,
 }) {
   const [escrowData, setEscrowData] = useState(null);
   const [transactionStatus, setTransactionStatus] = useState("");
+  const [transactionStatusType, setTransactionStatusType] = useState("info");
   const [depositAmount, setDepositAmount] = useState("");
-  const zeroAddress = ethers.constants.AddressZero.toLowerCase();
+  const [documents, setDocuments] = useState([]);
+  const [documentsLoading, setDocumentsLoading] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [contactOpen, setContactOpen] = useState(false);
+  const [currentOwner, setCurrentOwner] = useState("");
+
+  const showStatus = (message, type = "info") => {
+    setTransactionStatus(message);
+    setTransactionStatusType(type);
+  };
+
+  const describeTransactionError = (error, fallback) => {
+    if (!error) return fallback;
+    if (error.code === 4001 || error.code === "ACTION_REJECTED") {
+      return "Bạn đã từ chối giao dịch trong MetaMask. Không có thay đổi nào được ghi nhận.";
+    }
+    if (error.code === "INSUFFICIENT_FUNDS") {
+      return "Ví không đủ ETH để trả giá trị giao dịch và phí gas.";
+    }
+    if (error.code === "NETWORK_ERROR") {
+      return "Lỗi kết nối mạng. Vui lòng kiểm tra MetaMask và thử lại.";
+    }
+    if (error.reason) {
+      return `Smart contract từ chối: ${error.reason}`;
+    }
+    if (error.data?.message) {
+      return `Smart contract từ chối: ${error.data.message}`;
+    }
+    if (error.code === "CALL_EXCEPTION" || error.code === "UNPREDICTABLE_GAS_LIMIT") {
+      return `Giao dịch sẽ bị revert: ${error.message}`;
+    }
+    return error.message || fallback;
+  };
+
+  const readEscrowData = useCallback(async () => {
+    if (!escrow || !selectedProperty) {
+      return null;
+    }
+
+    const tokenId = selectedProperty.id;
+    const [
+      listed,
+      purchasePrice,
+      escrowAmount,
+      buyer,
+      inspectionPassed,
+      buyerDeposit,
+      paymentCompleted,
+      sellerOf,
+      inspector,
+      saleCompleted,
+      completedBuyer,
+      completedSeller,
+      cancellationReason,
+    ] = await Promise.all([
+      escrow.isListed(tokenId),
+      escrow.purchasePrice(tokenId),
+      escrow.escrowAmount(tokenId),
+      escrow.buyer(tokenId),
+      escrow.inspectionPassed(tokenId),
+      escrow.buyerDeposit(tokenId),
+      escrow.paymentCompleted(tokenId),
+      escrow.sellerOf(tokenId),
+      escrow.inspector(),
+      escrow.saleCompleted(tokenId),
+      escrow.completedBuyer(tokenId),
+      escrow.completedSeller(tokenId),
+      escrow.cancellationReason(tokenId),
+    ]);
+    const sellerApproved = await escrow.approval(tokenId, sellerOf);
+
+    return {
+      listed,
+      purchasePrice: ethers.utils.formatEther(purchasePrice),
+      purchasePriceWei: purchasePrice,
+      escrowAmount: ethers.utils.formatEther(escrowAmount),
+      escrowAmountWei: escrowAmount,
+      buyer,
+      inspectionPassed,
+      buyerDeposit,
+      buyerDepositFormatted: ethers.utils.formatEther(buyerDeposit),
+      paymentCompleted,
+      seller: sellerOf,
+      inspector,
+      sellerApproved,
+      saleCompleted,
+      completedBuyer,
+      completedSeller,
+      cancellationReason: Number(cancellationReason),
+    };
+  }, [escrow, selectedProperty]);
+
+  const loadEscrowData = useCallback(async () => {
+    if (!escrow || !selectedProperty) {
+      setEscrowData(null);
+      return;
+    }
+
+    try {
+      const data = await readEscrowData();
+      setEscrowData(data);
+    } catch (error) {
+      console.error("Error loading escrow data:", error);
+      showStatus(
+        describeTransactionError(error, "Không thể tải dữ liệu escrow."),
+        "error"
+      );
+    }
+  }, [escrow, selectedProperty, readEscrowData]);
 
   useEffect(() => {
-    setEscrowData(null);
     setTransactionStatus("");
+    setTransactionStatusType("info");
     setDepositAmount("");
+    loadEscrowData();
+  }, [loadEscrowData, account]);
 
-    const loadEscrowData = async () => {
-      if (!escrow || !selectedProperty) {
+  const fetchDocuments = useCallback(
+    async (tokenId) => {
+      if (!realEstate) {
+        setDocuments([]);
         return;
       }
 
+      setDocumentsLoading(true);
       try {
-        const tokenId = selectedProperty.id;
         const [
-          listed,
-          purchasePrice,
-          escrowAmount,
-          buyer,
-          inspectionPassed,
-          buyerDeposit,
-          paymentCompleted,
-          sellerOf,
-          inspector,
-          saleCompleted,
-          completedBuyer,
-          completedSeller,
-          cancellationReason,
-        ] = await Promise.all([
-          escrow.isListed(tokenId),
-          escrow.purchasePrice(tokenId),
-          escrow.escrowAmount(tokenId),
-          escrow.buyer(tokenId),
-          escrow.inspectionPassed(tokenId),
-          escrow.buyerDeposit(tokenId),
-          escrow.paymentCompleted(tokenId),
-          escrow.sellerOf(tokenId),
-          escrow.inspector(),
-          escrow.saleCompleted(tokenId),
-          escrow.completedBuyer(tokenId),
-          escrow.completedSeller(tokenId),
-          escrow.cancellationReason(tokenId),
-        ]);
-        const sellerApproved = await escrow.approval(tokenId, sellerOf);
+          cids,
+          metadataCids,
+          names,
+          descriptions,
+          fileTypes,
+          fileSizes,
+          uploadedBys,
+          uploadedAts,
+        ] = await realEstate.getPropertyDocuments(tokenId);
 
-        setEscrowData({
-          listed,
-          purchasePrice: ethers.utils.formatEther(purchasePrice),
-          escrowAmount: ethers.utils.formatEther(escrowAmount),
-          buyer,
-          inspectionPassed,
-          buyerDeposit,
-          paymentCompleted,
-          seller: sellerOf,
-          inspector,
-          sellerApproved,
-          saleCompleted,
-          completedBuyer,
-          completedSeller,
-          cancellationReason: Number(cancellationReason),
-        });
+        const docList = [];
+        for (let i = 0; i < cids.length; i++) {
+          docList.push({
+            cid: cids[i],
+            metadataCid: metadataCids[i],
+            name: names[i],
+            description: descriptions[i],
+            fileType: fileTypes[i],
+            fileSize: Number(fileSizes[i]),
+            uploadedBy: uploadedBys[i],
+            uploadedAt: Number(uploadedAts[i]),
+            fileUrl: getIPFSUrl(cids[i]),
+            metadataUrl: getIPFSUrl(metadataCids[i]),
+            onChain: true,
+          });
+        }
+        setDocuments(docList);
       } catch (error) {
-        console.error("Error loading escrow data:", error);
-        setTransactionStatus(
-          error.reason || error.message || "Không thể tải dữ liệu escrow."
+        console.error("Lỗi tải tài liệu:", error);
+        setDocuments([]);
+        setUploadStatus(
+          `Không thể đọc tài liệu on-chain: ${
+            error.reason || error.message
+          }`
         );
+      } finally {
+        setDocumentsLoading(false);
+      }
+    },
+    [realEstate]
+  );
+
+  useEffect(() => {
+    if (selectedProperty) {
+      fetchDocuments(selectedProperty.id);
+    } else {
+      setDocuments([]);
+    }
+  }, [selectedProperty, fetchDocuments, account]);
+
+  useEffect(() => {
+    const loadOwner = async () => {
+      if (!realEstate || !selectedProperty) {
+        setCurrentOwner("");
+        return;
+      }
+      try {
+        setCurrentOwner(await realEstate.ownerOf(selectedProperty.id));
+      } catch (error) {
+        console.error("Không thể đọc chủ sở hữu NFT:", error);
+        setCurrentOwner("");
       }
     };
+    loadOwner();
+  }, [realEstate, selectedProperty, account, escrowData?.listed]);
 
-    loadEscrowData();
-  }, [escrow, selectedProperty, account]);
+  /**
+   * Nhận payload đã upload IPFS từ DocumentForm và ghi on-chain đúng một lần.
+   * Chỉ resolve thành công sau khi transaction được xác nhận và đọc lại được.
+   */
+  const handleAddDocument = async (payload) => {
+    if (!realEstate || !selectedProperty) {
+      throw new Error("Chưa khởi tạo hợp đồng RealEstate.");
+    }
+    if (Number(payload.tokenId) !== Number(selectedProperty.id)) {
+      throw new Error("TokenId của tài liệu không khớp bất động sản đang chọn.");
+    }
+    if (!payload.fileCid || !payload.metadataCid) {
+      throw new Error("Thiếu CID file hoặc metadata sau khi upload IPFS.");
+    }
 
-  const hasBuyer =
-    Boolean(escrowData?.buyer) &&
-    escrowData.buyer.toLowerCase() !== zeroAddress;
-  const isCurrentBuyer =
-    hasBuyer &&
-    Boolean(account) &&
-    escrowData.buyer.toLowerCase() === account.toLowerCase();
-  const isCurrentSeller =
-    Boolean(escrowData?.seller) &&
-    Boolean(account) &&
-    escrowData.seller.toLowerCase() === account.toLowerCase();
-  const isCompletedBuyer =
-    escrowData?.saleCompleted &&
-    Boolean(account) &&
-    escrowData.completedBuyer.toLowerCase() === account.toLowerCase();
-  const isCompletedSeller =
-    escrowData?.saleCompleted &&
-    Boolean(account) &&
-    escrowData.completedSeller.toLowerCase() === account.toLowerCase();
-  const isCompletedInspector =
-    escrowData?.saleCompleted &&
-    Boolean(account) &&
-    escrowData.inspector.toLowerCase() === account.toLowerCase();
-  const hasRemainingBalance =
-    escrowData &&
-    ethers.utils
-      .parseEther(escrowData.purchasePrice)
-      .gt(escrowData.buyerDeposit);
-  const isListed = escrowData?.listed === true;
-  const displayPrice = isListed
-    ? escrowData.purchasePrice
-    : selectedProperty?.price;
-
-  const waitForSuccessfulTransaction = async (transaction) => {
     try {
-      const receipt = await transaction.wait();
-      const confirmedReceipt = await escrow.provider.getTransactionReceipt(
-        transaction.hash
+      setUploadStatus("Đang gửi giao dịch addDocument...");
+      const countBefore = await realEstate.propertyDocumentCount(
+        selectedProperty.id
       );
-      const status = confirmedReceipt?.status ?? receipt?.status;
 
-      if (status !== 1) {
+      const transaction =
+        escrowData?.listed && isCurrentSeller
+          ? await escrow.addPropertyDocument(
+              selectedProperty.id,
+              payload.fileCid,
+              payload.metadataCid,
+              payload.name,
+              payload.description || "",
+              payload.fileType || "application/octet-stream",
+              payload.fileSize || 0
+            )
+          : await realEstate.addDocument(
+              selectedProperty.id,
+              payload.fileCid,
+              payload.metadataCid,
+              payload.name,
+              payload.description || "",
+              payload.fileType || "application/octet-stream",
+              payload.fileSize || 0
+            );
+
+      setUploadStatus(`Đang chờ xác nhận giao dịch ${transaction.hash}...`);
+      const receipt = await transaction.wait();
+      if (receipt.status !== 1) {
+        throw new Error("Transaction addDocument thất bại trên blockchain.");
+      }
+
+      const countAfter = await realEstate.propertyDocumentCount(
+        selectedProperty.id
+      );
+      if (!countAfter.gt(countBefore)) {
         throw new Error(
-          `Giao dịch thất bại trên blockchain (hash: ${transaction.hash}).`
+          "Blockchain chưa ghi nhận tài liệu mới (số lượng tài liệu không tăng)."
         );
       }
 
-      return confirmedReceipt || receipt;
+      await fetchDocuments(selectedProperty.id);
+      setUploadStatus(`Đã lưu tài liệu "${payload.name}" on-chain thành công.`);
+      return true;
     } catch (error) {
-      const receipt = error.receipt;
-      if (receipt && receipt.status !== 1) {
-        throw new Error(
-          `Giao dịch thất bại trên blockchain (hash: ${receipt.transactionHash}).`
-        );
-      }
-      throw error;
+      console.error("Lỗi thêm tài liệu:", error);
+      const message = describeTransactionError(
+        error,
+        "Lưu tài liệu on-chain thất bại."
+      );
+      setUploadStatus(message);
+      throw new Error(message);
     }
   };
 
-  const setTransactionFailure = (error, fallbackMessage) => {
-    console.error(error);
-    setTransactionStatus(
-      error?.reason || error?.data?.message || error?.message || fallbackMessage
+  const waitForSuccessfulTransaction = async (transaction) => {
+    const receipt = await transaction.wait();
+    if (!receipt || receipt.status !== 1) {
+      throw new Error(
+        `Giao dịch thất bại trên blockchain (hash: ${transaction.hash}).`
+      );
+    }
+    return receipt;
+  };
+
+  const ensureNativeBalance = async (value) => {
+    const balance = await escrow.provider.getBalance(account);
+    const feeData = await escrow.provider.getFeeData();
+    const gasPrice = feeData.gasPrice || feeData.maxFeePerGas;
+    const gasLimit = await escrow.estimateGas.depositEarnest(
+      selectedProperty.id,
+      { value }
     );
+    const estimatedFee = gasPrice
+      ? gasLimit.mul(gasPrice)
+      : ethers.constants.Zero;
+
+    if (balance.lt(value.add(estimatedFee))) {
+      throw new Error(
+        `Không đủ ETH để trả tiền và phí gas. Cần khoảng ${ethers.utils.formatEther(
+          value.add(estimatedFee)
+        )} ETH, hiện có ${ethers.utils.formatEther(balance)} ETH.`
+      );
+    }
   };
 
   const verifyDepositState = async (expectedDeposit) => {
@@ -198,51 +365,65 @@ function Home({
     }
   };
 
-  const ensureNativeBalance = async (value) => {
-    const balance = await escrow.provider.getBalance(account);
-    const feeData = await escrow.provider.getFeeData();
-    const gasPrice = feeData.gasPrice || feeData.maxFeePerGas;
-    const gasLimit = await escrow.estimateGas.depositEarnest(
-      selectedProperty.id,
-      { value }
-    );
-    const estimatedFee = gasPrice
-      ? gasLimit.mul(gasPrice)
-      : ethers.constants.Zero;
-
-    if (balance.lt(value.add(estimatedFee))) {
-      throw new Error(
-        `Không đủ ETH để trả tiền và phí gas. Cần khoảng ${ethers.utils.formatEther(
-          value.add(estimatedFee)
-        )} ETH, hiện có ${ethers.utils.formatEther(balance)} ETH.`
+  const handleDeposit = async (value, successMessage) => {
+    try {
+      setBusy(true);
+      showStatus("Đang kiểm tra số dư và gửi giao dịch...");
+      await ensureNativeBalance(value);
+      const transaction = await escrow.depositEarnest(
+        selectedProperty.id,
+        { value }
       );
+      showStatus(`Đang chờ xác nhận giao dịch ${transaction.hash}...`);
+      await waitForSuccessfulTransaction(transaction);
+      await verifyDepositState(escrowData.buyerDeposit.add(value));
+      await loadEscrowData();
+      showStatus(successMessage, "success");
+      return true;
+    } catch (error) {
+      setBusy(false);
+      showStatus(
+        describeTransactionError(error, "Giao dịch đặt cọc thất bại."),
+        "error"
+      );
+      return false;
+    } finally {
+      setBusy(false);
     }
   };
 
   const handleBuy = async () => {
     try {
-      setTransactionStatus("");
-      setTransactionStatus("Handling purchase...");
+      setBusy(true);
+      showStatus("Đang gửi giao dịch mua...");
       const amount = ethers.utils.parseEther(escrowData.purchasePrice);
       await ensureNativeBalance(amount);
       const transaction = await escrow.depositEarnest(
         selectedProperty.id,
         { value: amount }
       );
-      setTransactionStatus("Waiting for transaction confirmation...");
+      showStatus("Đang chờ xác nhận giao dịch...");
       await waitForSuccessfulTransaction(transaction);
-      await verifyDepositState(ethers.utils.parseEther(escrowData.purchasePrice));
-      await reloadEscrowData();
-      setTransactionStatus("Deposit thành công. Vui lòng chờ seller approve.");
+      await verifyDepositState(amount);
+      await loadEscrowData();
+      showStatus(
+        "Đã thanh toán đủ giá. Vui lòng chờ seller approve và inspector kiểm định.",
+        "success"
+      );
     } catch (error) {
-      setTransactionFailure(error, "Giao dịch mua thất bại.");
+      showStatus(
+        describeTransactionError(error, "Giao dịch mua thất bại."),
+        "error"
+      );
+    } finally {
+      setBusy(false);
     }
   };
 
-  const handleInitialDeposit = async () => {
-    setTransactionStatus("");
+  const handleDepositFromInput = async () => {
+    if (!escrowData) return;
     if (!depositAmount || Number(depositAmount) <= 0) {
-      setTransactionStatus("Nhập số ETH muốn đặt cọc.");
+      showStatus("Nhập số ETH muốn đặt cọc.", "error");
       return;
     }
 
@@ -250,208 +431,250 @@ function Home({
     try {
       amount = ethers.utils.parseEther(depositAmount);
     } catch (error) {
-      setTransactionStatus("Số tiền deposit không hợp lệ.");
+      showStatus("Số tiền deposit không hợp lệ.", "error");
       return;
     }
 
-    const remaining = ethers.utils
-      .parseEther(escrowData.purchasePrice)
-      .sub(escrowData.buyerDeposit);
-
-    if (amount.gt(remaining)) {
-      setTransactionStatus("Deposit không được vượt quá số tiền còn lại.");
-      return;
-    }
-
-    await handleDeposit(
-      amount,
-      "Deposit successful. Pay the remaining amount to continue."
+    const remaining = escrowData.purchasePriceWei.sub(
+      escrowData.buyerDeposit
     );
-  };
-
-  const reloadEscrowData = async () => {
-    if (!escrow || !selectedProperty) {
+    if (amount.gt(remaining)) {
+      showStatus(
+        `Deposit không được vượt quá số tiền còn lại (${ethers.utils.formatEther(
+          remaining
+        )} ETH).`,
+        "error"
+      );
       return;
     }
 
-    const tokenId = selectedProperty.id;
-    const [
-      listed,
-      purchasePrice,
-      escrowAmount,
-      buyer,
-      inspectionPassed,
-      buyerDeposit,
-      paymentCompleted,
-      sellerOf,
-      inspector,
-      saleCompleted,
-      completedBuyer,
-      completedSeller,
-      cancellationReason,
-    ] = await Promise.all([
-      escrow.isListed(tokenId),
-      escrow.purchasePrice(tokenId),
-      escrow.escrowAmount(tokenId),
-      escrow.buyer(tokenId),
-      escrow.inspectionPassed(tokenId),
-      escrow.buyerDeposit(tokenId),
-      escrow.paymentCompleted(tokenId),
-      escrow.sellerOf(tokenId),
-      escrow.inspector(),
-      escrow.saleCompleted(tokenId),
-      escrow.completedBuyer(tokenId),
-      escrow.completedSeller(tokenId),
-      escrow.cancellationReason(tokenId),
-    ]);
-    const sellerApproved = await escrow.approval(tokenId, sellerOf);
-
-    setEscrowData({
-      listed,
-      purchasePrice: ethers.utils.formatEther(purchasePrice),
-      escrowAmount: ethers.utils.formatEther(escrowAmount),
-      buyer,
-      inspectionPassed,
-      buyerDeposit,
-      paymentCompleted,
-      seller: sellerOf,
-      inspector,
-      sellerApproved,
-      saleCompleted,
-      completedBuyer,
-      completedSeller,
-      cancellationReason: Number(cancellationReason),
-    });
-  };
-
-  const handleDeposit = async (value, successMessage) => {
-    try {
-      setTransactionStatus("");
-      setTransactionStatus("Đang gửi giao dịch...");
-      await ensureNativeBalance(value);
-      const transaction = await escrow.depositEarnest(
-        selectedProperty.id,
-        { value }
-      );
-      setTransactionStatus(`Đang kiểm tra giao dịch ${transaction.hash}...`);
-      await waitForSuccessfulTransaction(transaction);
-      await verifyDepositState(escrowData.buyerDeposit.add(value));
-      await reloadEscrowData();
-      setTransactionStatus(successMessage);
-      return true;
-    } catch (error) {
-      setTransactionFailure(error, "Giao dịch thất bại.");
-      return false;
+    const succeeded = await handleDeposit(
+      amount,
+      `Đã nạp ${depositAmount} ETH. Tổng cọc hiện tại: ${ethers.utils.formatEther(
+        escrowData.buyerDeposit.add(amount)
+      )} ETH.`
+    );
+    if (succeeded) {
+      setDepositAmount("");
     }
   };
 
   const handlePayRemaining = async () => {
-    setTransactionStatus("");
+    if (!escrowData) return;
     if (escrowData.paymentCompleted) {
-      setTransactionStatus("Đã thanh toán đủ giá property.");
+      showStatus("Đã thanh toán đủ giá property.", "info");
       return;
     }
 
-    const price = ethers.utils.parseEther(escrowData.purchasePrice);
-    const deposited = escrowData.buyerDeposit;
-    const remaining = price.gt(deposited) ? price.sub(deposited) : ethers.constants.Zero;
+    const remaining = escrowData.purchasePriceWei.gt(escrowData.buyerDeposit)
+      ? escrowData.purchasePriceWei.sub(escrowData.buyerDeposit)
+      : ethers.constants.Zero;
 
     if (remaining.isZero()) {
-      setTransactionStatus("Đã thanh toán đủ giá property.");
+      showStatus("Đã thanh toán đủ giá property.", "info");
       return;
     }
 
     const paymentSucceeded = await handleDeposit(
       remaining,
-      "Đã thanh toán phần còn lại."
+      `Đã thanh toán phần còn lại (${ethers.utils.formatEther(
+        remaining
+      )} ETH).`
     );
 
     if (!paymentSucceeded) {
-      const cancelSucceeded = await handleCancel();
-      if (!cancelSucceeded) {
-        setTransactionStatus(
-          "Pay remaining thất bại. Không thể tự động hủy giao dịch; không được tiếp tục các bước sau."
-        );
-        return;
-      }
-      setTransactionStatus(
-        "Pay remaining thất bại. Giao dịch đã bị hủy, không phải thanh toán thành công."
+      // Không tự động cancelSale: contract chỉ cho hủy khi seller chưa approve
+      // và inspection chưa đạt. Giữ nguyên trạng thái để buyer thử lại.
+      setTransactionStatus((current) =>
+        current
+          ? `${current} Giao dịch giữ nguyên trạng thái; bạn có thể thử thanh toán lại.`
+          : "Thanh toán phần còn lại thất bại. Giao dịch giữ nguyên trạng thái; bạn có thể thử thanh toán lại."
       );
+      setTransactionStatusType("error");
     }
   };
 
   const handleApprove = async () => {
     try {
-      setTransactionStatus("");
-      setTransactionStatus("Đang gửi approve...");
+      setBusy(true);
+      showStatus("Đang gửi approve...");
       const transaction = await escrow.approveSale(selectedProperty.id);
       await waitForSuccessfulTransaction(transaction);
       await verifyApprovalState();
-      await reloadEscrowData();
-      setTransactionStatus("Approve thành công.");
+      await loadEscrowData();
+      showStatus("Seller đã approve giao dịch.", "success");
     } catch (error) {
-      console.error("Approve failed:", error);
-      setTransactionStatus(
-        error.reason || error.message || "Approve thất bại."
+      showStatus(
+        describeTransactionError(error, "Approve thất bại."),
+        "error"
       );
+    } finally {
+      setBusy(false);
     }
   };
 
   const handleInspection = async () => {
     try {
-      setTransactionStatus("");
-      setTransactionStatus("Đang cập nhật inspection...");
+      setBusy(true);
+      showStatus("Đang cập nhật inspection...");
       const transaction = await escrow.updateInspectionStatus(
         selectedProperty.id,
         true
       );
       await waitForSuccessfulTransaction(transaction);
       await verifyInspectionState();
-      await reloadEscrowData();
-      setTransactionStatus("Inspection đã đạt.");
+      await loadEscrowData();
+      showStatus("Inspection đã đạt.", "success");
     } catch (error) {
-      console.error("Inspection failed:", error);
-      setTransactionStatus(
-        error.reason || error.message || "Inspection thất bại."
+      showStatus(
+        describeTransactionError(error, "Inspection thất bại."),
+        "error"
       );
+    } finally {
+      setBusy(false);
     }
   };
 
   const handleFinalize = async () => {
     try {
-      setTransactionStatus("");
-      setTransactionStatus("Đang hoàn tất giao dịch...");
+      setBusy(true);
+      showStatus("Đang hoàn tất giao dịch...");
       const transaction = await escrow.finalizeSale(selectedProperty.id);
       await waitForSuccessfulTransaction(transaction);
       await verifyFinalizedState();
-      await reloadEscrowData();
-      setTransactionStatus("Giao dịch đã hoàn tất.");
-    } catch (error) {
-      console.error("Finalize failed:", error);
-      setTransactionStatus(
-        error.reason || error.message || "Không thể hoàn tất giao dịch."
+      await loadEscrowData();
+      if (onRefreshProperties) {
+        await onRefreshProperties();
+      }
+      showStatus(
+        "Giao dịch đã hoàn tất: NFT đã chuyển cho buyer và tiền đã trả cho seller.",
+        "success"
       );
+    } catch (error) {
+      showStatus(
+        describeTransactionError(error, "Không thể hoàn tất giao dịch."),
+        "error"
+      );
+    } finally {
+      setBusy(false);
     }
   };
 
-  const handleCancel = async () => {
-    try {
-      setTransactionStatus("");
-      setTransactionStatus("Đang hủy giao dịch...");
-      const transaction = await escrow.cancelSale(selectedProperty.id);
-      await waitForSuccessfulTransaction(transaction);
-      await verifyCancelledState();
-      await reloadEscrowData();
-      setTransactionStatus("Đã hủy giao dịch và hoàn tiền cho buyer.");
-      return true;
-    } catch (error) {
-      console.error("Cancel failed:", error);
-      setTransactionStatus(
-        error.reason || error.message || "Không thể hủy giao dịch."
+  const handleCancel = async ({ askForConfirmation = false } = {}) => {
+    if (!escrowData) return false;
+
+    const canCancel =
+      escrowData.listed &&
+      !escrowData.inspectionPassed &&
+      !escrowData.sellerApproved &&
+      (isCurrentBuyer || isCurrentSeller || isCurrentInspector);
+
+    if (!canCancel) {
+      showStatus(
+        "Contract không cho phép hủy giao dịch ở trạng thái hiện tại (đã approve hoặc inspection đã đạt).",
+        "error"
       );
       return false;
     }
+
+    if (
+      askForConfirmation &&
+      !window.confirm(
+        "Bạn chắc chắn muốn hủy giao dịch? Buyer sẽ được hoàn lại toàn bộ tiền cọc đã nạp."
+      )
+    ) {
+      showStatus("Bạn đã bỏ qua việc hủy giao dịch.", "info");
+      return false;
+    }
+
+    const refundAmount = escrowData.buyerDepositFormatted;
+    try {
+      setBusy(true);
+      showStatus("Đang hủy giao dịch...");
+      const transaction = await escrow.cancelSale(selectedProperty.id);
+      await waitForSuccessfulTransaction(transaction);
+      await verifyCancelledState();
+      await loadEscrowData();
+      if (onRefreshProperties) {
+        await onRefreshProperties();
+      }
+      showStatus(
+        Number(refundAmount) > 0
+          ? `Đã hủy giao dịch và hoàn lại ${refundAmount} ETH tiền cọc cho buyer.`
+          : "Đã hủy giao dịch.",
+        "success"
+      );
+      return true;
+    } catch (error) {
+      showStatus(
+        describeTransactionError(error, "Không thể hủy giao dịch."),
+        "error"
+      );
+      return false;
+    } finally {
+      setBusy(false);
+    }
   };
+
+  const hasBuyer =
+    Boolean(escrowData?.buyer) &&
+    escrowData.buyer.toLowerCase() !== ZERO_ADDRESS;
+  const isCurrentBuyer =
+    hasBuyer &&
+    Boolean(account) &&
+    escrowData.buyer.toLowerCase() === account.toLowerCase();
+  const isCurrentSeller =
+    Boolean(escrowData?.seller) &&
+    Boolean(account) &&
+    escrowData.seller.toLowerCase() === account.toLowerCase();
+  const isCurrentInspector =
+    Boolean(escrowData?.inspector) &&
+    Boolean(account) &&
+    escrowData.inspector.toLowerCase() === account.toLowerCase();
+  const isCurrentOwner =
+    Boolean(currentOwner) &&
+    Boolean(account) &&
+    currentOwner.toLowerCase() === account.toLowerCase();
+  const isCompletedBuyer =
+    escrowData?.saleCompleted &&
+    Boolean(account) &&
+    escrowData.completedBuyer.toLowerCase() === account.toLowerCase();
+  const isCompletedSeller =
+    escrowData?.saleCompleted &&
+    Boolean(account) &&
+    escrowData.completedSeller.toLowerCase() === account.toLowerCase();
+  const isCompletedInspector =
+    escrowData?.saleCompleted &&
+    Boolean(account) &&
+    escrowData.inspector.toLowerCase() === account.toLowerCase();
+
+  const hasRemainingBalance =
+    escrowData &&
+    escrowData.purchasePriceWei.gt(escrowData.buyerDeposit);
+  const isListed = escrowData?.listed === true;
+  const depositBelowEscrow =
+    escrowData &&
+    escrowData.escrowAmountWei.gt(escrowData.buyerDeposit);
+  const displayPrice = isListed
+    ? escrowData.purchasePrice
+    : selectedProperty?.price;
+
+  const canBuyerCancel =
+    isListed &&
+    isCurrentBuyer &&
+    !escrowData.inspectionPassed &&
+    !escrowData.sellerApproved;
+  const canSellerCancel =
+    isListed &&
+    isCurrentSeller &&
+    !escrowData.inspectionPassed &&
+    !escrowData.sellerApproved;
+  const canInspectorCancel =
+    isListed &&
+    hasBuyer &&
+    isCurrentInspector &&
+    !escrowData.inspectionPassed &&
+    !escrowData.sellerApproved;
 
   return (
     <section className="cards__section" id="properties">
@@ -460,6 +683,11 @@ function Home({
       <hr />
 
       <div className="cards">
+        {properties.length === 0 && (
+          <p className="cards__empty">
+            Chưa có bất động sản nào. Hãy kết nối ví hoặc đăng bán ở mục Sell.
+          </p>
+        )}
         {properties.map((property) => (
           <Card
             key={property.id}
@@ -479,22 +707,29 @@ function Home({
               className="home__close"
               type="button"
               onClick={onClose}
+              aria-label="Đóng"
             >
               ×
             </button>
 
             <div className="home__image">
-              <img
-                src={selectedProperty.image}
-                alt={selectedProperty.name}
-              />
+              {selectedProperty.image ? (
+                <img
+                  src={selectedProperty.image}
+                  alt={selectedProperty.name}
+                />
+              ) : (
+                <div className="home__image-placeholder">
+                  Không có hình ảnh metadata
+                </div>
+              )}
             </div>
 
             <div className="home__overview">
               <h1>{selectedProperty.name}</h1>
               <h2>
                 {escrowData
-                  ?                   `${displayPrice} ETH`
+                  ? `${displayPrice} ETH`
                   : "Đang tải giá..."}
               </h2>
               <p>{selectedProperty.address}</p>
@@ -529,10 +764,50 @@ function Home({
               )}
 
               {escrowData?.saleCompleted && isCompletedInspector && (
-                <p>Giao dịch thành công: bạn đã hoàn tất giao dịch với vai trò inspector.</p>
+                <p>
+                  Giao dịch thành công: bạn đã hoàn tất giao dịch với vai trò
+                  inspector.
+                </p>
               )}
 
-              {transactionStatus && <p>{transactionStatus}</p>}
+              {isListed && (
+                <div className="escrow-summary">
+                  <p>
+                    Giá bán: <strong>{escrowData.purchasePrice} ETH</strong>
+                  </p>
+                  <p>
+                    Cọc tối thiểu: <strong>{escrowData.escrowAmount} ETH</strong>
+                  </p>
+                  <p>
+                    Đã cọc: <strong>{escrowData.buyerDepositFormatted} ETH</strong>
+                    {hasRemainingBalance &&
+                      ` / còn ${ethers.utils.formatEther(
+                        escrowData.purchasePriceWei.sub(
+                          escrowData.buyerDeposit
+                        )
+                      )} ETH`}
+                  </p>
+                  <p>
+                    Seller approve:{" "}
+                    <strong>{escrowData.sellerApproved ? "Có" : "Chưa"}</strong>
+                  </p>
+                  <p>
+                    Inspection:{" "}
+                    <strong>
+                      {escrowData.inspectionPassed ? "Đã đạt" : "Chưa đạt"}
+                    </strong>
+                  </p>
+                </div>
+              )}
+
+              {transactionStatus && (
+                <p
+                  className={`transaction-status transaction-status--${transactionStatusType}`}
+                  role={transactionStatusType === "error" ? "alert" : "status"}
+                >
+                  {transactionStatus}
+                </p>
+              )}
 
               <ul>
                 <li>{selectedProperty.bedrooms} bedrooms</li>
@@ -540,48 +815,85 @@ function Home({
                 <li>{selectedProperty.area} sqft</li>
               </ul>
 
+              {uploadStatus && <p className="document-status">{uploadStatus}</p>}
+
+              <div className="documents-section">
+                {documentsLoading && <p>Đang tải tài liệu...</p>}
+                {!documentsLoading && (
+                  <>
+                    <DocumentList
+                      documents={documents}
+                      className="document-list"
+                    />
+
+                    {(isCurrentSeller || isCurrentOwner) && (
+                      <DocumentForm
+                        tokenId={selectedProperty.id}
+                        onDocumentAdded={handleAddDocument}
+                        disabled={!isIPFSConfigured() || !realEstate}
+                      />
+                    )}
+                  </>
+                )}
+              </div>
+
               <div className="home__actions">
                 {isListed && !hasBuyer && !isCurrentSeller && (
-                    <>
-                      <button
-                        className="home__buy"
-                        type="button"
-                        onClick={handleBuy}
-                        disabled={
-                          !escrow ||
-                          !escrowData.listed ||
-                          !account
-                        }
-                      >
-                        Buy
-                      </button>
+                  <>
+                    <button
+                      className="home__buy"
+                      type="button"
+                      onClick={handleBuy}
+                      disabled={!escrow || !account || busy}
+                    >
+                      Buy (full price)
+                    </button>
 
-                      <button
-                        className="home__buy"
-                        type="button"
-                        onClick={handleInitialDeposit}
-                        disabled={
-                          !escrow ||
-                          !escrowData.listed ||
-                          !account
-                        }
-                      >
-                        Deposit
-                      </button>
-                    </>
-                  )}
+                    <input
+                      className="home__deposit-input"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={depositAmount}
+                      onChange={(event) => setDepositAmount(event.target.value)}
+                      placeholder="Deposit ETH"
+                      aria-label="Deposit amount in ETH"
+                      disabled={busy}
+                    />
 
-                {isListed && !hasBuyer && !isCurrentSeller && (
-                  <input
-                    className="home__deposit-input"
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={depositAmount}
-                    onChange={(event) => setDepositAmount(event.target.value)}
-                    placeholder="Deposit ETH"
-                    aria-label="Deposit amount in ETH"
-                  />
+                    <button
+                      className="home__buy"
+                      type="button"
+                      onClick={handleDepositFromInput}
+                      disabled={!escrow || !account || busy}
+                    >
+                      Deposit
+                    </button>
+                  </>
+                )}
+
+                {isListed && isCurrentBuyer && hasRemainingBalance && (
+                  <>
+                    <input
+                      className="home__deposit-input"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={depositAmount}
+                      onChange={(event) => setDepositAmount(event.target.value)}
+                      placeholder="Thêm cọc ETH"
+                      aria-label="Additional deposit amount in ETH"
+                      disabled={busy}
+                    />
+                    <button
+                      className="home__buy"
+                      type="button"
+                      onClick={handleDepositFromInput}
+                      disabled={busy}
+                    >
+                      Add deposit
+                    </button>
+                  </>
                 )}
 
                 {isListed &&
@@ -593,6 +905,7 @@ function Home({
                       className="home__buy"
                       type="button"
                       onClick={handlePayRemaining}
+                      disabled={busy}
                     >
                       Pay remaining
                     </button>
@@ -601,91 +914,108 @@ function Home({
                 {isListed &&
                   isCurrentBuyer &&
                   hasRemainingBalance &&
-                  !escrowData.paymentCompleted &&
                   !escrowData.sellerApproved && (
-                    <p>Đã deposit. Vui lòng chờ seller approve trước khi trả tiếp.</p>
+                    <p className="home__hint">
+                      {depositBelowEscrow
+                        ? "Bạn cần nạp thêm để đạt mức cọc tối thiểu trước khi seller approve."
+                        : "Đã đủ mức cọc. Vui lòng chờ seller approve trước khi thanh toán phần còn lại."}
+                    </p>
                   )}
+
+                {isListed && hasBuyer && isCurrentInspector && (
+                  <button
+                    className="home__buy"
+                    type="button"
+                    onClick={handleInspection}
+                    disabled={escrowData.inspectionPassed || busy}
+                  >
+                    {escrowData.inspectionPassed
+                      ? "Inspection passed"
+                      : "Mark inspection passed"}
+                  </button>
+                )}
 
                 {isListed &&
                   hasBuyer &&
-                  escrowData.inspector.toLowerCase() ===
-                    account.toLowerCase() && (
+                  isCurrentSeller &&
+                  escrowData.buyerDeposit.gte(escrowData.escrowAmountWei) &&
+                  !escrowData.sellerApproved && (
                     <button
                       className="home__buy"
                       type="button"
-                      onClick={handleInspection}
-                      disabled={escrowData.inspectionPassed}
+                      onClick={handleApprove}
+                      disabled={busy}
                     >
-                      Inspection passed
-                    </button>
-                  )}
-
-                {isListed &&
-                    hasBuyer &&
-                    escrowData.buyerDeposit.gte(
-                      ethers.utils.parseEther(escrowData.escrowAmount)
-                    ) &&
-                    escrowData.seller.toLowerCase() === account.toLowerCase() &&
-                    !escrowData.sellerApproved && (
-                    <button
-                    className="home__buy"
-                    type="button"
-                    onClick={handleApprove}
-                    >
-                    Approve as seller
+                      Approve as seller
                     </button>
                   )}
 
                 {isListed &&
                   hasBuyer &&
-                  escrowData.inspector.toLowerCase() ===
-                    account.toLowerCase() &&
+                  isCurrentInspector &&
                   escrowData.inspectionPassed &&
                   escrowData.sellerApproved && (
                     <button
                       className="home__buy"
                       type="button"
                       onClick={handleFinalize}
+                      disabled={busy}
                     >
                       Finalize sale
                     </button>
                   )}
 
-                {isListed &&
-                  hasBuyer &&
-                  isCurrentSeller &&
-                  !escrowData.inspectionPassed &&
-                  !escrowData.sellerApproved && (
-                    <button
-                      className="home__buy"
-                      type="button"
-                      onClick={handleCancel}
-                    >
-                      Reject sale
-                    </button>
-                  )}
+                {canSellerCancel && (
+                  <button
+                    className="home__buy home__buy--danger"
+                    type="button"
+                    onClick={() => handleCancel({ askForConfirmation: true })}
+                    disabled={busy}
+                  >
+                    {hasBuyer ? "Reject sale" : "Cancel listing"}
+                  </button>
+                )}
 
-                {isListed &&
-                  hasBuyer &&
-                  escrowData.inspector.toLowerCase() ===
-                    account.toLowerCase() &&
-                  !escrowData.inspectionPassed &&
-                  !escrowData.sellerApproved && (
-                    <button
-                      className="home__buy"
-                      type="button"
-                      onClick={handleCancel}
-                    >
-                      Inspector reject
-                    </button>
-                  )}
+                {canBuyerCancel && (
+                  <button
+                    className="home__buy home__buy--danger"
+                    type="button"
+                    onClick={() => handleCancel({ askForConfirmation: true })}
+                    disabled={busy}
+                  >
+                    Cancel as buyer
+                  </button>
+                )}
 
-                <button className="home__contact" type="button">
+                {canInspectorCancel && (
+                  <button
+                    className="home__buy home__buy--danger"
+                    type="button"
+                    onClick={() => handleCancel({ askForConfirmation: true })}
+                    disabled={busy}
+                  >
+                    Inspector reject
+                  </button>
+                )}
+
+                <button
+                  className="home__contact"
+                  type="button"
+                  onClick={() => setContactOpen(true)}
+                >
                   Contact agent
                 </button>
               </div>
             </div>
           </div>
+
+          {contactOpen && (
+            <ContactAgentForm
+              property={selectedProperty}
+              account={account}
+              onClose={() => setContactOpen(false)}
+            />
+          )}
         </div>
       )}
     </section>

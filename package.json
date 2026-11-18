@@ -18,8 +18,10 @@
     "start": "react-scripts start",
     "build": "react-scripts build",
     "test": "react-scripts test",
+    "test:react": "react-scripts test --watchAll=false",
     "compile": "hardhat compile",
     "hardhat-test": "hardhat test",
+    "test:contracts": "hardhat test",
     "node": "hardhat node",
     "deploy": "hardhat run scripts/deploy.js --network localhost"
   },
