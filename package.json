@@ -16,6 +16,8 @@
   },
   "scripts": {
     "start": "react-scripts start",
+    "server": "node server/index.js",
+    "dev": "node scripts/dev.js",
     "build": "react-scripts build",
     "test": "react-scripts test",
     "test:react": "react-scripts test --watchAll=false",

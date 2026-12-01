@@ -1,8 +1,16 @@
+import IPFSImage from "./IPFSImage";
+
 function Card({ property, onSelect }) {
   return (
     <article className="card" onClick={() => onSelect(property)}>
       <div className="card__image">
-        <img src={property.image} alt={property.name} />
+        <IPFSImage
+          src={property.image}
+          alt={property.name}
+          fallback={
+            <div className="card__image-placeholder">Không có hình ảnh</div>
+          }
+        />
       </div>
 
       <div className="card__info">

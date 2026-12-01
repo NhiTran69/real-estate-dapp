@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ethers } from "ethers";
 import {
   uploadFileToIPFS,
   uploadJSONToIPFS,
   isIPFSConfigured,
+  fetchIPFSStatus,
+  getMaxFileSizeBytes,
 } from "../utils/ipfs";
 
 const INITIAL_FORM = {
@@ -32,6 +34,29 @@ function SellPage({ realEstate, escrow, account, onBack, onPropertyListed }) {
   const [prepared, setPrepared] = useState(null);
   const [mintedTokenId, setMintedTokenId] = useState(null);
   const [listed, setListed] = useState(false);
+  const [ipfsStatus, setIpfsStatus] = useState(() => ({
+    loading: !isIPFSConfigured(),
+    configured: isIPFSConfigured(),
+    unreachable: false,
+    error: "",
+  }));
+  const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchIPFSStatus().then((next) => {
+      if (!active) return;
+      setIpfsStatus({
+        loading: false,
+        configured: Boolean(next?.configured),
+        unreachable: Boolean(next?.unreachable),
+        error: next?.error || "",
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const updateField = (field, value) => {
     setForm((current) => ({ ...current, [field]: value }));
@@ -47,21 +72,68 @@ function SellPage({ realEstate, escrow, account, onBack, onPropertyListed }) {
     if (!form.name.trim()) return "Vui lòng nhập tên bất động sản.";
     if (!form.city.trim()) return "Vui lòng nhập thành phố.";
     if (!form.address.trim()) return "Vui lòng nhập địa chỉ.";
-    if (!form.price || Number(form.price) <= 0) {
+
+    const priceNum = Number(form.price);
+    if (!form.price || !Number.isFinite(priceNum) || priceNum <= 0) {
       return "Giá bán phải lớn hơn 0.";
     }
-    if (!form.escrowAmount || Number(form.escrowAmount) <= 0) {
+    let priceWei;
+    try {
+      priceWei = ethers.utils.parseEther(String(form.price).trim());
+      if (priceWei.lte(0)) return "Giá bán phải lớn hơn 0.";
+    } catch {
+      return "Giá bán không hợp lệ (tối đa 18 chữ số thập phân).";
+    }
+
+    const escrowNum = Number(form.escrowAmount);
+    if (!form.escrowAmount || !Number.isFinite(escrowNum) || escrowNum <= 0) {
       return "Tiền cọc tối thiểu phải lớn hơn 0.";
     }
-    if (Number(form.escrowAmount) > Number(form.price)) {
+    let escrowWei;
+    try {
+      escrowWei = ethers.utils.parseEther(String(form.escrowAmount).trim());
+      if (escrowWei.lte(0)) return "Tiền cọc tối thiểu phải lớn hơn 0.";
+    } catch {
+      return "Tiền cọc không hợp lệ (tối đa 18 chữ số thập phân).";
+    }
+
+    if (escrowWei.gt(priceWei)) {
       return "Tiền cọc không được lớn hơn giá bán.";
     }
-    if (!form.area || Number(form.area) <= 0) {
+
+    const areaNum = Number(form.area);
+    if (!form.area || !Number.isFinite(areaNum) || areaNum <= 0) {
       return "Diện tích phải lớn hơn 0.";
     }
-    if (Number(form.bedrooms) < 0 || Number(form.bathrooms) < 0) {
-      return "Số phòng ngủ/tắm không hợp lệ.";
+
+    if (form.bedrooms !== "") {
+      const beds = Number(form.bedrooms);
+      if (!Number.isFinite(beds) || beds < 0 || !Number.isInteger(beds)) {
+        return "Số phòng ngủ không hợp lệ.";
+      }
     }
+    if (form.bathrooms !== "") {
+      const baths = Number(form.bathrooms);
+      if (!Number.isFinite(baths) || baths < 0 || !Number.isInteger(baths)) {
+        return "Số phòng tắm không hợp lệ.";
+      }
+    }
+
+    if (imageFile) {
+      if (imageFile.type && !imageFile.type.startsWith("image/")) {
+        return "File đã chọn không phải hình ảnh hợp lệ.";
+      }
+      if (typeof imageFile.size === "number" && imageFile.size <= 0) {
+        return "File hình ảnh rỗng (0 byte).";
+      }
+      if (
+        typeof imageFile.size === "number" &&
+        imageFile.size > getMaxFileSizeBytes()
+      ) {
+        return "Kích thước hình ảnh vượt quá giới hạn cho phép.";
+      }
+    }
+
     return "";
   };
 
@@ -130,9 +202,12 @@ function SellPage({ realEstate, escrow, account, onBack, onPropertyListed }) {
       setError("Vui lòng kết nối ví và đảm bảo contract đã được cấu hình.");
       return;
     }
-    if (!isIPFSConfigured()) {
+    const ipfsReady = ipfsStatus.configured || isIPFSConfigured();
+    if (!ipfsReady) {
       setError(
-        "Chưa cấu hình Pinata API Key. Không thể upload ảnh/metadata thật lên IPFS nên chức năng Sell đang bị khóa. Thiết lập REACT_APP_PINATA_API_KEY và REACT_APP_PINATA_SECRET_KEY trong .env."
+        ipfsStatus.unreachable
+          ? "Không thể kết nối đến backend IPFS server. Hãy khởi động server (npm run server hoặc npm run dev) rồi thử lại."
+          : "Chưa cấu hình Pinata trên server. Vui lòng thiết lập PINATA_JWT (hoặc PINATA_API_KEY và PINATA_SECRET_KEY) trong .env."
       );
       return;
     }
@@ -144,8 +219,10 @@ function SellPage({ realEstate, escrow, account, onBack, onPropertyListed }) {
     }
 
     setBusy(true);
+    let latestPrepared = prepared;
+    let latestTokenId = mintedTokenId;
     try {
-      let currentPrepared = prepared;
+      let currentPrepared = latestPrepared;
 
       // Bước 1: upload IPFS (chỉ một lần cho mỗi bộ dữ liệu).
       if (!currentPrepared) {
@@ -160,8 +237,8 @@ function SellPage({ realEstate, escrow, account, onBack, onPropertyListed }) {
           description: form.description.trim(),
           address: form.address.trim(),
           city: form.city.trim(),
-          price: form.price,
-          escrowAmount: form.escrowAmount,
+          price: String(form.price).trim(),
+          escrowAmount: String(form.escrowAmount).trim(),
           bedrooms: Number(form.bedrooms) || 0,
           bathrooms: Number(form.bathrooms) || 0,
           area: Number(form.area) || 0,
@@ -183,14 +260,15 @@ function SellPage({ realEstate, escrow, account, onBack, onPropertyListed }) {
           imageUrl: image.url,
           metadataCid: metadataResult.cid,
           tokenUri: `ipfs://${metadataResult.cid}`,
-          price: form.price,
-          escrowAmount: form.escrowAmount,
+          price: String(form.price).trim(),
+          escrowAmount: String(form.escrowAmount).trim(),
         };
+        latestPrepared = currentPrepared;
         setPrepared(currentPrepared);
       }
 
       // Bước 2: mint NFT nếu chưa mint.
-      let tokenId = mintedTokenId;
+      let tokenId = latestTokenId;
       if (!tokenId) {
         setStatus("Đang mint NFT lên blockchain...");
         const mintTx = await realEstate.mint(currentPrepared.tokenUri);
@@ -205,6 +283,7 @@ function SellPage({ realEstate, escrow, account, onBack, onPropertyListed }) {
             "Mint thành công nhưng không đọc được tokenId từ event Transfer."
           );
         }
+        latestTokenId = tokenId;
         setMintedTokenId(tokenId);
       }
 
@@ -224,9 +303,9 @@ function SellPage({ realEstate, escrow, account, onBack, onPropertyListed }) {
       }
     } catch (submitError) {
       console.error("Lỗi đăng bán:", submitError);
-      const prefix = mintedTokenId
-        ? `NFT #${mintedTokenId} đã mint nhưng chưa niêm yết thành công. Bấm "Tiếp tục" để thử approve/list lại (không mint lặp). `
-        : prepared
+      const prefix = latestTokenId
+        ? `NFT #${latestTokenId} đã mint nhưng chưa niêm yết thành công. Bấm "Tiếp tục" để thử approve/list lại (không mint lặp). `
+        : latestPrepared
           ? "Ảnh/metadata đã upload IPFS nhưng chưa mint thành công. Bấm \"Tiếp tục\" để thử lại (không upload lặp). "
           : "";
       setError(
@@ -245,6 +324,9 @@ function SellPage({ realEstate, escrow, account, onBack, onPropertyListed }) {
   const resetAll = () => {
     setForm(INITIAL_FORM);
     setImageFile(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
     setPrepared(null);
     setMintedTokenId(null);
     setListed(false);
@@ -447,11 +529,15 @@ function SellPage({ realEstate, escrow, account, onBack, onPropertyListed }) {
         <div className="rent-page__group">
           <label>Hình ảnh bất động sản</label>
           <input
+            ref={fileInputRef}
             type="file"
             accept="image/*"
             onChange={(event) => {
               setImageFile(event.target.files[0] || null);
-              setPrepared(null);
+              setError("");
+              if (!mintedTokenId) {
+                setPrepared(null);
+              }
             }}
             disabled={busy || Boolean(mintedTokenId)}
             className="rent-page__input"
@@ -460,23 +546,26 @@ function SellPage({ realEstate, escrow, account, onBack, onPropertyListed }) {
 
         <button
           type="submit"
-          disabled={busy || !isIPFSConfigured()}
+          disabled={busy || ipfsStatus.loading || !ipfsStatus.configured}
           className="rent-page__submit"
         >
           {busy
             ? "Đang xử lý..."
-            : prepared || mintedTokenId
-              ? "Tiếp tục đăng bán"
-              : "Upload IPFS, mint NFT và niêm yết"}
+            : ipfsStatus.loading
+              ? "Đang kiểm tra kết nối IPFS..."
+              : prepared || mintedTokenId
+                ? "Tiếp tục đăng bán"
+                : "Upload IPFS, mint NFT và niêm yết"}
         </button>
       </form>
 
       <div className="rent-page__note">
-        {!isIPFSConfigured() && (
+        {!ipfsStatus.loading && !ipfsStatus.configured && (
           <p>
-            ⚠️ Chưa cấu hình Pinata API Key. Chức năng Sell bị khóa để tránh tạo
-            listing giả hoặc báo thành công khi chưa có CID. Thiết lập
-            REACT_APP_PINATA_API_KEY và REACT_APP_PINATA_SECRET_KEY trong .env.
+            ⚠️{" "}
+            {ipfsStatus.unreachable
+              ? "Không thể kết nối đến backend IPFS server (/api/ipfs/status). Hãy chạy backend server (npm run server hoặc npm run dev)."
+              : "Chưa cấu hình Pinata trên server. Chức năng Sell bị khóa để tránh tạo listing giả hoặc báo thành công khi chưa có CID. Thiết lập PINATA_JWT (hoặc PINATA_API_KEY và PINATA_SECRET_KEY) trong .env và khởi động lại backend."}
           </p>
         )}
         <p>

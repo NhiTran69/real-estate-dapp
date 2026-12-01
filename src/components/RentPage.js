@@ -4,6 +4,7 @@ import {
   uploadFileToIPFS,
   uploadJSONToIPFS,
   isIPFSConfigured,
+  fetchIPFSStatus,
   getIPFSUrl,
 } from "../utils/ipfs";
 import DocumentList from "./DocumentList";
@@ -27,6 +28,19 @@ function RentPage({ realEstate, account, onBack, onPropertyListed }) {
   const [minting, setMinting] = useState(false);
   const [mintedTokenId, setMintedTokenId] = useState(null);
   const [ownerAddress, setOwnerAddress] = useState("");
+  const [ipfsReady, setIpfsReady] = useState(() => isIPFSConfigured());
+
+  useEffect(() => {
+    let active = true;
+    fetchIPFSStatus().then((status) => {
+      if (active) {
+        setIpfsReady(Boolean(status?.configured));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const showStatus = (message, type = "info") => {
     setUploadStatus(message);
@@ -173,9 +187,9 @@ function RentPage({ realEstate, account, onBack, onPropertyListed }) {
       showStatus("Giá thuê phải lớn hơn 0.", "error");
       return;
     }
-    if (!isIPFSConfigured()) {
+    if (!ipfsReady && !isIPFSConfigured()) {
       showStatus(
-        "Chưa cấu hình IPFS API Key trong .env. Chức năng đăng tin đang bị khóa.",
+        "Chưa cấu hình Pinata trên server. Vui lòng thiết lập PINATA_JWT (hoặc PINATA_API_KEY và PINATA_SECRET_KEY) trong .env.",
         "error"
       );
       return;
@@ -370,7 +384,7 @@ function RentPage({ realEstate, account, onBack, onPropertyListed }) {
 
             <button
               type="submit"
-              disabled={minting || !isIPFSConfigured()}
+              disabled={minting || !ipfsReady}
               className="rent-page__submit"
             >
               {minting ? "Đang đăng tin..." : "Đăng tin Cho Thuê"}
@@ -378,11 +392,10 @@ function RentPage({ realEstate, account, onBack, onPropertyListed }) {
           </form>
 
           <div className="rent-page__note">
-            {!isIPFSConfigured() && (
+            {!ipfsReady && (
               <p>
-                ⚠️ Để đăng tin thật, vui lòng cấu hình Pinata API Key trong file
-                .env (REACT_APP_PINATA_API_KEY và
-                REACT_APP_PINATA_SECRET_KEY).
+                ⚠️ Để đăng tin thật, vui lòng cấu hình Pinata trên server trong
+                file .env (PINATA_JWT hoặc PINATA_API_KEY và PINATA_SECRET_KEY).
               </p>
             )}
             <p>
@@ -415,7 +428,7 @@ function RentPage({ realEstate, account, onBack, onPropertyListed }) {
                 <DocumentForm
                   tokenId={mintedTokenId}
                   onDocumentAdded={handleAddDocument}
-                  disabled={!isIPFSConfigured()}
+                  disabled={!ipfsReady}
                 />
               )}
             </>

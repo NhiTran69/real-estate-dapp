@@ -1,39 +1,31 @@
 /**
  * IPFS Utility Service cho dự án Real Estate DApp
- * - Upload file / metadata JSON lên IPFS qua Pinata Cloud
- * - Chỉ trả về kết quả khi Pinata trả về CID hợp lệ
- * - Không log hoặc expose API key; key chỉ đọc từ biến môi trường REACT_APP_*
+ * - Upload file / metadata JSON thông qua backend proxy (/api/ipfs/*)
+ * - Không lưu hoặc đọc Pinata API key / secret key trên frontend bundle
+ * - Chỉ trả về kết quả khi server/Pinata trả về CID hợp lệ
  * - Có cache trong phiên để tránh upload lặp cùng một file/metadata
  */
 
-const PINATA_API_URL =
-  process.env.REACT_APP_PINATA_API_URL || "https://api.pinata.cloud";
-const PINATA_PIN_FILE_ENDPOINT =
-  process.env.REACT_APP_PINATA_PIN_FILE_ENDPOINT || "/pinning/pinFileToIPFS";
-const PINATA_PIN_JSON_ENDPOINT =
-  process.env.REACT_APP_PINATA_PIN_JSON_ENDPOINT || "/pinning/pinJSONToIPFS";
-const IPFS_GATEWAY =
+const IPFS_BACKEND_URL = (process.env.REACT_APP_IPFS_BACKEND_URL || "").replace(
+  /\/+$/,
+  ""
+);
+const DEFAULT_IPFS_GATEWAY =
   process.env.REACT_APP_IPFS_GATEWAY || "https://ipfs.io/ipfs";
+const FALLBACK_IPFS_GATEWAY = "https://gateway.pinata.cloud/ipfs";
+const DEFAULT_MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB
 
 // Cache theo phiên để tránh upload trùng lặp không cần thiết.
 const fileUploadCache = new Map();
 const jsonUploadCache = new Map();
 
-const getPinataHeaders = () => {
-  const apiKey = process.env.REACT_APP_PINATA_API_KEY;
-  const secretKey = process.env.REACT_APP_PINATA_SECRET_KEY;
+let cachedStatus = null;
+let statusPromise = null;
 
-  if (!apiKey || !secretKey) {
-    throw new Error(
-      "Chưa cấu hình Pinata API Key. Vui lòng đặt REACT_APP_PINATA_API_KEY và REACT_APP_PINATA_SECRET_KEY trong .env"
-    );
-  }
+const getApiUrl = (path) => `${IPFS_BACKEND_URL}${path}`;
 
-  return {
-    pinata_api_key: apiKey,
-    pinata_secret_api_key: secretKey,
-  };
-};
+const getActiveGateway = () =>
+  (cachedStatus && cachedStatus.gateway) || DEFAULT_IPFS_GATEWAY;
 
 const isValidCid = (cid) =>
   typeof cid === "string" &&
@@ -73,7 +65,70 @@ const assertCid = (cid, label) => {
 };
 
 /**
- * Upload một file lên IPFS qua Pinata.
+ * Kiểm tra trạng thái cấu hình IPFS từ backend (/api/ipfs/status).
+ * @param {{force?: boolean}} options
+ * @returns {Promise<{configured: boolean, gateway?: string, maxFileSizeBytes?: number, unreachable?: boolean, error?: string}>}
+ */
+export const fetchIPFSStatus = async ({ force = false } = {}) => {
+  if (cachedStatus && !force) {
+    return cachedStatus;
+  }
+  if (statusPromise && !force) {
+    return statusPromise;
+  }
+
+  statusPromise = (async () => {
+    try {
+      const response = await fetch(getApiUrl("/api/ipfs/status"));
+      const body = await parseResponseBody(response);
+      if (!response.ok) {
+        cachedStatus = {
+          configured: false,
+          unreachable: false,
+          error: readErrorFromResponse(
+            body,
+            `Không thể kiểm tra cấu hình IPFS (${response.status}).`
+          ),
+        };
+        return cachedStatus;
+      }
+
+      cachedStatus = {
+        configured: Boolean(body.configured),
+        provider: body.provider || "pinata",
+        authMethod: body.authMethod || "none",
+        gateway: body.gateway || DEFAULT_IPFS_GATEWAY,
+        maxFileSizeBytes:
+          Number(body.maxFileSizeBytes) || DEFAULT_MAX_FILE_SIZE_BYTES,
+        unreachable: false,
+      };
+      return cachedStatus;
+    } catch (error) {
+      cachedStatus = {
+        configured: false,
+        unreachable: true,
+        error: `Không thể kết nối đến backend IPFS server: ${error.message}`,
+      };
+      return cachedStatus;
+    } finally {
+      statusPromise = null;
+    }
+  })();
+
+  return statusPromise;
+};
+
+/**
+ * Kiểm tra cấu hình IPFS/Pinata đã sẵn sàng chưa (dựa trên trạng thái server).
+ * @returns {boolean}
+ */
+export const isIPFSConfigured = () => Boolean(cachedStatus?.configured);
+
+export const getMaxFileSizeBytes = () =>
+  cachedStatus?.maxFileSizeBytes || DEFAULT_MAX_FILE_SIZE_BYTES;
+
+/**
+ * Upload một file lên IPFS qua backend proxy.
  * @param {File} file - File từ input[type="file"]
  * @returns {Promise<{cid: string, url: string, size: number, type: string, name: string}>}
  */
@@ -81,25 +136,32 @@ export const uploadFileToIPFS = async (file) => {
   if (!file || typeof file === "string" || !file.name) {
     throw new Error("File không hợp lệ.");
   }
+  if (typeof file.size === "number" && file.size <= 0) {
+    throw new Error("File rỗng (0 byte), không thể upload.");
+  }
+  const maxBytes = getMaxFileSizeBytes();
+  if (typeof file.size === "number" && file.size > maxBytes) {
+    throw new Error(
+      `Kích thước file vượt quá giới hạn (${Math.round(maxBytes / (1024 * 1024))} MB).`
+    );
+  }
 
   const cacheKey = `${file.name}:${file.size}:${file.lastModified || 0}:${file.type}`;
   if (fileUploadCache.has(cacheKey)) {
     return fileUploadCache.get(cacheKey);
   }
 
-  const headers = getPinataHeaders();
   const formData = new FormData();
   formData.append("file", file);
 
   let response;
   try {
-    response = await fetch(`${PINATA_API_URL}${PINATA_PIN_FILE_ENDPOINT}`, {
+    response = await fetch(getApiUrl("/api/ipfs/pin-file"), {
       method: "POST",
-      headers,
       body: formData,
     });
   } catch (error) {
-    throw new Error(`Không thể kết nối đến IPFS: ${error.message}`);
+    throw new Error(`Không thể kết nối đến IPFS server: ${error.message}`);
   }
 
   const body = await parseResponseBody(response);
@@ -107,16 +169,16 @@ export const uploadFileToIPFS = async (file) => {
     throw new Error(
       `Upload file thất bại (${response.status}): ${readErrorFromResponse(
         body,
-        response.statusText || "Pinata từ chối yêu cầu"
+        response.statusText || "IPFS server từ chối yêu cầu"
       )}`
     );
   }
 
-  const cid = assertCid(body.IpfsHash || body.cid, "Pinata file upload");
+  const cid = assertCid(body.cid || body.IpfsHash, "IPFS file upload");
   const result = {
     cid,
     url: getIPFSUrl(cid),
-    size: Number(body.PinSize || file.size || 0),
+    size: Number(body.size || body.PinSize || file.size || 0),
     type: file.type || "application/octet-stream",
     name: file.name,
   };
@@ -126,7 +188,7 @@ export const uploadFileToIPFS = async (file) => {
 };
 
 /**
- * Upload metadata JSON lên IPFS qua Pinata.
+ * Upload metadata JSON lên IPFS qua backend proxy.
  * @param {Object} metadata
  * @returns {Promise<{cid: string, url: string}>}
  */
@@ -140,20 +202,17 @@ export const uploadJSONToIPFS = async (metadata) => {
     return jsonUploadCache.get(cacheKey);
   }
 
-  const headers = {
-    ...getPinataHeaders(),
-    "Content-Type": "application/json",
-  };
-
   let response;
   try {
-    response = await fetch(`${PINATA_API_URL}${PINATA_PIN_JSON_ENDPOINT}`, {
+    response = await fetch(getApiUrl("/api/ipfs/pin-json"), {
       method: "POST",
-      headers,
+      headers: {
+        "Content-Type": "application/json",
+      },
       body: JSON.stringify(metadata),
     });
   } catch (error) {
-    throw new Error(`Không thể kết nối đến IPFS: ${error.message}`);
+    throw new Error(`Không thể kết nối đến IPFS server: ${error.message}`);
   }
 
   const body = await parseResponseBody(response);
@@ -161,12 +220,12 @@ export const uploadJSONToIPFS = async (metadata) => {
     throw new Error(
       `Upload metadata thất bại (${response.status}): ${readErrorFromResponse(
         body,
-        response.statusText || "Pinata từ chối yêu cầu"
+        response.statusText || "IPFS server từ chối yêu cầu"
       )}`
     );
   }
 
-  const cid = assertCid(body.IpfsHash || body.cid, "Pinata metadata upload");
+  const cid = assertCid(body.cid || body.IpfsHash, "IPFS metadata upload");
   const result = {
     cid,
     url: getIPFSUrl(cid),
@@ -186,7 +245,50 @@ export const getIPFSUrl = (cid) => {
   if (/^(https?:\/\/|data:|\/|\.\/|\.\.\/)/i.test(cid)) return cid;
   const cleanCid = cid.replace(/^ipfs:\/\//i, "").replace(/^\/+/, "");
   if (!cleanCid) return "";
-  return `${IPFS_GATEWAY.replace(/\/+$/, "")}/${cleanCid}`;
+  return `${getActiveGateway().replace(/\/+$/, "")}/${cleanCid}`;
+};
+
+const EXTRA_IPFS_GATEWAYS = [
+  FALLBACK_IPFS_GATEWAY,
+  "https://ipfs.io/ipfs",
+  "https://dweb.link/ipfs",
+];
+
+/**
+ * Trả về danh sách URL gateway dự phòng theo thứ tự ưu tiên để tự động fallback khi tải ảnh/file IPFS.
+ * @param {string} cidOrUri
+ * @returns {string[]}
+ */
+export const getIPFSUrlCandidates = (cidOrUri) => {
+  if (!cidOrUri || typeof cidOrUri !== "string") return [];
+  if (/^(data:|\/|\.\/|\.\.\/)/i.test(cidOrUri)) return [cidOrUri];
+
+  const ipfsGatewayMatch = cidOrUri.match(/^https?:\/\/[^/]+\/ipfs\/(.+)$/i);
+  const cleanCid = ipfsGatewayMatch
+    ? ipfsGatewayMatch[1].replace(/^\/+/, "")
+    : /^https?:\/\//i.test(cidOrUri)
+      ? ""
+      : cidOrUri.replace(/^ipfs:\/\//i, "").replace(/^\/+/, "");
+
+  if (!cleanCid) {
+    return [cidOrUri];
+  }
+
+  const gateways = [
+    getActiveGateway().replace(/\/+$/, ""),
+    ...EXTRA_IPFS_GATEWAYS,
+  ];
+  const urls = [];
+  if (/^https?:\/\//i.test(cidOrUri)) {
+    urls.push(cidOrUri);
+  }
+  for (const gw of gateways) {
+    const candidate = `${gw.replace(/\/+$/, "")}/${cleanCid}`;
+    if (!urls.includes(candidate)) {
+      urls.push(candidate);
+    }
+  }
+  return urls;
 };
 
 /**
@@ -195,7 +297,7 @@ export const getIPFSUrl = (cid) => {
 export const resolveIPFSUrl = (uri) => getIPFSUrl(uri);
 
 /**
- * Đọc JSON từ IPFS qua gateway.
+ * Đọc JSON từ IPFS qua gateway (có fallback gateway khi CID mới pin chưa kịp đồng bộ).
  * @param {string} cidOrUri
  * @returns {Promise<Object>}
  */
@@ -205,37 +307,52 @@ export const fetchJSONFromIPFS = async (cidOrUri) => {
     throw new Error("CID/URI IPFS không hợp lệ.");
   }
 
-  let response;
-  try {
-    response = await fetch(url);
-  } catch (error) {
-    throw new Error(`Không thể tải dữ liệu từ IPFS: ${error.message}`);
+  const urlsToTry = [url];
+  if (
+    typeof cidOrUri === "string" &&
+    !/^(https?:\/\/|data:|\/|\.\/|\.\.\/)/i.test(cidOrUri)
+  ) {
+    const cleanCid = cidOrUri.replace(/^ipfs:\/\//i, "").replace(/^\/+/, "");
+    const fallbackUrl = `${FALLBACK_IPFS_GATEWAY}/${cleanCid}`;
+    if (fallbackUrl !== url) {
+      urlsToTry.push(fallbackUrl);
+    }
   }
 
-  if (!response.ok) {
-    throw new Error(
-      `Không thể tải dữ liệu từ IPFS (${response.status} ${response.statusText}).`
-    );
+  let lastError = null;
+  for (const candidateUrl of urlsToTry) {
+    let response;
+    try {
+      response = await fetch(candidateUrl);
+    } catch (error) {
+      lastError = new Error(`Không thể tải dữ liệu từ IPFS: ${error.message}`);
+      continue;
+    }
+
+    if (!response.ok) {
+      lastError = new Error(
+        `Không thể tải dữ liệu từ IPFS (${response.status} ${response.statusText}).`
+      );
+      continue;
+    }
+
+    try {
+      return await response.json();
+    } catch (error) {
+      throw new Error("Dữ liệu IPFS không phải JSON hợp lệ.");
+    }
   }
 
-  try {
-    return await response.json();
-  } catch (error) {
-    throw new Error("Dữ liệu IPFS không phải JSON hợp lệ.");
-  }
+  throw lastError || new Error("Không thể tải dữ liệu từ IPFS.");
 };
-
-/**
- * Kiểm tra cấu hình IPFS/Pinata.
- * @returns {boolean}
- */
-export const isIPFSConfigured = () =>
-  Boolean(
-    process.env.REACT_APP_PINATA_API_KEY &&
-      process.env.REACT_APP_PINATA_SECRET_KEY
-  );
 
 export const __clearIPFSUploadCache = () => {
   fileUploadCache.clear();
   jsonUploadCache.clear();
+  cachedStatus = null;
+  statusPromise = null;
+};
+
+export const __setIPFSStatusForTest = (status) => {
+  cachedStatus = status;
 };

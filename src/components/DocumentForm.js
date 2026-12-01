@@ -1,8 +1,10 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   uploadFileToIPFS,
   uploadJSONToIPFS,
   isIPFSConfigured,
+  fetchIPFSStatus,
+  getMaxFileSizeBytes,
 } from "../utils/ipfs";
 
 /**
@@ -25,13 +27,48 @@ function DocumentForm({
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [ipfsStatus, setIpfsStatus] = useState(() => ({
+    loading: !isIPFSConfigured() && typeof fetchIPFSStatus === "function",
+    configured: isIPFSConfigured(),
+    unreachable: false,
+  }));
   const fileInputRef = useRef(null);
 
+  useEffect(() => {
+    if (isIPFSConfigured() || typeof fetchIPFSStatus !== "function") {
+      setIpfsStatus({ loading: false, configured: isIPFSConfigured(), unreachable: false });
+      return undefined;
+    }
+    let active = true;
+    fetchIPFSStatus().then((next) => {
+      if (!active) return;
+      setIpfsStatus({
+        loading: false,
+        configured: Boolean(next?.configured),
+        unreachable: Boolean(next?.unreachable),
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const handleFileChange = (event) => {
-    setFile(event.target.files[0] || null);
+    const selected = event.target.files[0] || null;
+    setFile(selected);
     setError("");
     setSuccess("");
     setStatus("");
+    if (selected && typeof selected.size === "number") {
+      if (selected.size <= 0) {
+        setError("File rỗng (0 byte), không thể upload.");
+      } else if (
+        typeof getMaxFileSizeBytes === "function" &&
+        selected.size > getMaxFileSizeBytes()
+      ) {
+        setError("Kích thước file vượt quá giới hạn cho phép.");
+      }
+    }
   };
 
   const handleSubmit = async (event) => {
@@ -44,6 +81,18 @@ function DocumentForm({
       setError("Vui lòng chọn file để upload.");
       return;
     }
+    if (typeof file.size === "number" && file.size <= 0) {
+      setError("File rỗng (0 byte), không thể upload.");
+      return;
+    }
+    if (
+      typeof file.size === "number" &&
+      typeof getMaxFileSizeBytes === "function" &&
+      file.size > getMaxFileSizeBytes()
+    ) {
+      setError("Kích thước file vượt quá giới hạn cho phép.");
+      return;
+    }
     if (!name.trim()) {
       setError("Vui lòng nhập tên tài liệu.");
       return;
@@ -52,9 +101,11 @@ function DocumentForm({
       setError("Chưa có hàm xử lý lưu tài liệu on-chain.");
       return;
     }
-    if (!isIPFSConfigured()) {
+    if (!ipfsStatus.configured && !isIPFSConfigured()) {
       setError(
-        "Chưa cấu hình API Key IPFS. Vui lòng thiết lập REACT_APP_PINATA_API_KEY và REACT_APP_PINATA_SECRET_KEY trong .env"
+        ipfsStatus.unreachable
+          ? "Không thể kết nối đến backend IPFS server. Hãy khởi động server (npm run server hoặc npm run dev)."
+          : "Chưa cấu hình Pinata trên server. Vui lòng thiết lập PINATA_JWT (hoặc PINATA_API_KEY và PINATA_SECRET_KEY) trong .env."
       );
       return;
     }
@@ -169,10 +220,21 @@ function DocumentForm({
 
         <button
           type="submit"
-          disabled={disabled || uploading || !file || !name.trim()}
+          disabled={
+            disabled ||
+            uploading ||
+            ipfsStatus.loading ||
+            (!ipfsStatus.configured && !isIPFSConfigured()) ||
+            !file ||
+            !name.trim()
+          }
           className="document-form__button"
         >
-          {uploading ? "Đang xử lý..." : "Upload IPFS và lưu on-chain"}
+          {uploading
+            ? "Đang xử lý..."
+            : ipfsStatus.loading
+              ? "Đang kiểm tra IPFS..."
+              : "Upload IPFS và lưu on-chain"}
         </button>
       </form>
 
@@ -180,12 +242,18 @@ function DocumentForm({
       {error && <div className="document-form__error">{error}</div>}
       {success && <div className="document-form__success">{success}</div>}
 
-      {!isIPFSConfigured() && !error && !success && (
-        <div className="document-form__hint">
-          ℹ️ Chưa cấu hình Pinata API Key. Upload sẽ bị khóa cho đến khi có
-          REACT_APP_PINATA_API_KEY và REACT_APP_PINATA_SECRET_KEY trong .env.
-        </div>
-      )}
+      {!ipfsStatus.loading &&
+        !ipfsStatus.configured &&
+        !isIPFSConfigured() &&
+        !error &&
+        !success && (
+          <div className="document-form__hint">
+            ℹ️{" "}
+            {ipfsStatus.unreachable
+              ? "Không thể kết nối đến backend IPFS server (/api/ipfs/status). Hãy chạy backend server (npm run server hoặc npm run dev)."
+              : "Chưa cấu hình Pinata trên server. Upload sẽ bị khóa cho đến khi có PINATA_JWT (hoặc PINATA_API_KEY và PINATA_SECRET_KEY) trong .env."}
+          </div>
+        )}
 
       <div className="document-form__hint">
         ⚠️ Dữ liệu upload lên IPFS công khai là vĩnh viễn và ai cũng đọc được.

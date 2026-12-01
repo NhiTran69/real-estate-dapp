@@ -3,9 +3,11 @@ import {
   uploadFileToIPFS,
   uploadJSONToIPFS,
   fetchJSONFromIPFS,
+  fetchIPFSStatus,
   getIPFSUrl,
   isIPFSConfigured,
   __clearIPFSUploadCache,
+  __setIPFSStatusForTest,
 } from "../utils/ipfs";
 
 const VALID_FILE_CID = "QmFileCid1234567890123456789012345678901234567890";
@@ -25,37 +27,57 @@ describe("IPFS utility", () => {
   beforeEach(() => {
     __clearIPFSUploadCache();
     global.fetch = jest.fn();
-    process.env.REACT_APP_PINATA_API_KEY = "test-key";
-    process.env.REACT_APP_PINATA_SECRET_KEY = "test-secret";
-    process.env.REACT_APP_IPFS_GATEWAY = "https://ipfs.io/ipfs";
-    delete process.env.REACT_APP_PINATA_API_URL;
-    delete process.env.REACT_APP_PINATA_PIN_FILE_ENDPOINT;
-    delete process.env.REACT_APP_PINATA_PIN_JSON_ENDPOINT;
-  });
-
-  afterEach(() => {
-    delete process.env.REACT_APP_PINATA_API_KEY;
-    delete process.env.REACT_APP_PINATA_SECRET_KEY;
+    __setIPFSStatusForTest({
+      configured: true,
+      gateway: "https://ipfs.io/ipfs",
+      maxFileSizeBytes: 50 * 1024 * 1024,
+    });
   });
 
   afterAll(() => {
     global.fetch = originalFetch;
   });
 
-  it("khóa upload khi thiếu API key, không gọi mạng", async () => {
-    delete process.env.REACT_APP_PINATA_API_KEY;
-    delete process.env.REACT_APP_PINATA_SECRET_KEY;
+  it("fetchIPFSStatus đọc trạng thái cấu hình từ backend", async () => {
+    __clearIPFSUploadCache();
+    global.fetch.mockResolvedValueOnce(
+      response({
+        body: {
+          configured: true,
+          provider: "pinata",
+          authMethod: "jwt",
+          gateway: "https://ipfs.io/ipfs",
+          maxFileSizeBytes: 52428800,
+        },
+      })
+    );
 
+    const status = await fetchIPFSStatus();
+    expect(status.configured).toBe(true);
+    expect(isIPFSConfigured()).toBe(true);
+    expect(global.fetch).toHaveBeenCalledWith("/api/ipfs/status");
+  });
+
+  it("fetchIPFSStatus trả configured=false khi backend không kết nối được", async () => {
+    __clearIPFSUploadCache();
+    global.fetch.mockRejectedValueOnce(new Error("Network error"));
+
+    const status = await fetchIPFSStatus();
+    expect(status.configured).toBe(false);
+    expect(status.unreachable).toBe(true);
     expect(isIPFSConfigured()).toBe(false);
+  });
+
+  it("từ chối file rỗng (0 byte), không gọi mạng", async () => {
     await expect(
-      uploadFileToIPFS(new File(["x"], "a.pdf", { type: "application/pdf" }))
-    ).rejects.toThrow("Chưa cấu hình Pinata API Key");
+      uploadFileToIPFS(new File([], "empty.pdf", { type: "application/pdf" }))
+    ).rejects.toThrow("File rỗng");
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
-  it("trả CID hợp lệ và cache file upload trùng", async () => {
+  it("trả CID hợp lệ và cache file upload trùng (không gửi secret header)", async () => {
     global.fetch.mockResolvedValue(
-      response({ body: { IpfsHash: VALID_FILE_CID, PinSize: 5 } })
+      response({ body: { cid: VALID_FILE_CID, size: 5 } })
     );
     const file = new File(["hello"], "deed.pdf", {
       type: "application/pdf",
@@ -68,18 +90,20 @@ describe("IPFS utility", () => {
     expect(first.cid).toBe(VALID_FILE_CID);
     expect(second.cid).toBe(VALID_FILE_CID);
     expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(global.fetch.mock.calls[0][0]).toBe("/api/ipfs/pin-file");
+    expect(global.fetch.mock.calls[0][1].headers).toBeUndefined();
     expect(first.url).toBe(`https://ipfs.io/ipfs/${VALID_FILE_CID}`);
   });
 
   it("không báo thành công khi response thiếu CID", async () => {
-    global.fetch.mockResolvedValue(response({ body: { PinSize: 5 } }));
+    global.fetch.mockResolvedValue(response({ body: { size: 5 } }));
 
     await expect(
       uploadFileToIPFS(new File(["x"], "a.pdf", { type: "application/pdf" }))
     ).rejects.toThrow("không trả về CID hợp lệ");
   });
 
-  it("báo lỗi khi Pinata trả HTTP error", async () => {
+  it("báo lỗi khi backend/Pinata trả HTTP error", async () => {
     global.fetch.mockResolvedValue(
       response({
         body: { error: "Invalid API key" },
@@ -96,7 +120,7 @@ describe("IPFS utility", () => {
 
   it("upload metadata, cache JSON giống nhau và trả CID", async () => {
     global.fetch.mockResolvedValue(
-      response({ body: { IpfsHash: VALID_META_CID } })
+      response({ body: { cid: VALID_META_CID } })
     );
     const metadata = { name: "Nhà", price: "10" };
 
@@ -106,6 +130,7 @@ describe("IPFS utility", () => {
     expect(first.cid).toBe(VALID_META_CID);
     expect(second.cid).toBe(VALID_META_CID);
     expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(global.fetch.mock.calls[0][0]).toBe("/api/ipfs/pin-json");
   });
 
   it("đọc JSON từ CID qua gateway", async () => {

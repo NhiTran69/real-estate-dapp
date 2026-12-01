@@ -150,4 +150,29 @@ describe("DocumentForm", () => {
     expect(container.textContent).toContain("on-chain thành công");
     cleanup();
   });
+
+  it("từ chối file rỗng (0 byte) và không gọi upload IPFS", async () => {
+    const onDocumentAdded = jest.fn().mockResolvedValue(true);
+    const { container, cleanup } = renderForm(onDocumentAdded);
+    const fileInput = container.querySelector('input[type="file"]');
+    const nameInput = container.querySelector('input[type="text"]');
+    const form = container.querySelector("form");
+
+    await act(async () => {
+      setFile(fileInput, new File([], "empty.pdf", { type: "application/pdf" }));
+      setInputValue(nameInput, "Sổ hồng");
+    });
+
+    await act(async () => {
+      form.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true })
+      );
+    });
+
+    expect(uploadFileToIPFS).not.toHaveBeenCalled();
+    expect(onDocumentAdded).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("File rỗng");
+
+    cleanup();
+  });
 });

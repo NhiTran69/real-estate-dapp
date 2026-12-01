@@ -4,7 +4,8 @@ import Card from "./Card";
 import DocumentForm from "./DocumentForm";
 import DocumentList from "./DocumentList";
 import ContactAgentForm from "./ContactAgentForm";
-import { isIPFSConfigured, getIPFSUrl } from "../utils/ipfs";
+import IPFSImage from "./IPFSImage";
+import { isIPFSConfigured, fetchIPFSStatus, getIPFSUrl } from "../utils/ipfs";
 
 const ZERO_ADDRESS = ethers.constants.AddressZero.toLowerCase();
 
@@ -28,6 +29,19 @@ function Home({
   const [busy, setBusy] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
   const [currentOwner, setCurrentOwner] = useState("");
+  const [ipfsReady, setIpfsReady] = useState(() => isIPFSConfigured());
+
+  useEffect(() => {
+    let active = true;
+    fetchIPFSStatus().then((status) => {
+      if (active) {
+        setIpfsReady(Boolean(status?.configured));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const showStatus = (message, type = "info") => {
     setTransactionStatus(message);
@@ -137,6 +151,7 @@ function Home({
     setTransactionStatus("");
     setTransactionStatusType("info");
     setDepositAmount("");
+    setUploadStatus("");
     loadEscrowData();
   }, [loadEscrowData, account]);
 
@@ -713,16 +728,15 @@ function Home({
             </button>
 
             <div className="home__image">
-              {selectedProperty.image ? (
-                <img
-                  src={selectedProperty.image}
-                  alt={selectedProperty.name}
-                />
-              ) : (
-                <div className="home__image-placeholder">
-                  Không có hình ảnh metadata
-                </div>
-              )}
+              <IPFSImage
+                src={selectedProperty.image}
+                alt={selectedProperty.name}
+                fallback={
+                  <div className="home__image-placeholder">
+                    Không có hình ảnh metadata
+                  </div>
+                }
+              />
             </div>
 
             <div className="home__overview">
@@ -830,7 +844,7 @@ function Home({
                       <DocumentForm
                         tokenId={selectedProperty.id}
                         onDocumentAdded={handleAddDocument}
-                        disabled={!isIPFSConfigured() || !realEstate}
+                        disabled={!ipfsReady || !realEstate}
                       />
                     )}
                   </>

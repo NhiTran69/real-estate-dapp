@@ -1,4 +1,14 @@
 import { getIPFSUrl } from "../utils/ipfs";
+import IPFSImage from "./IPFSImage";
+
+const isImageDocument = (doc) => {
+  if (!doc) return false;
+  if (typeof doc.fileType === "string" && doc.fileType.toLowerCase().startsWith("image/")) {
+    return true;
+  }
+  const target = `${doc.fileName || ""} ${doc.name || ""}`.toLowerCase();
+  return /\.(png|jpe?g|gif|webp|bmp|svg)(\s|$)/.test(target);
+};
 
 /**
  * DocumentList - Hiển thị tài liệu đã được smart contract ghi nhận.
@@ -26,6 +36,7 @@ function DocumentList({ documents = [], className = "" }) {
         {documents.map((doc, index) => {
           const fileUrl = doc.fileUrl || getIPFSUrl(doc.cid);
           const metadataUrl = doc.metadataUrl || getIPFSUrl(doc.metadataCid);
+          const isImage = isImageDocument(doc) && (doc.cid || doc.fileUrl);
 
           return (
             <li
@@ -58,6 +69,21 @@ function DocumentList({ documents = [], className = "" }) {
                   </span>
                 )}
                 <span className="document-list__cid">CID: {doc.cid}</span>
+
+                {isImage && (
+                  <a
+                    href={fileUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="document-list__preview"
+                  >
+                    <IPFSImage
+                      src={doc.cid || doc.fileUrl}
+                      alt={doc.name || "Tài liệu hình ảnh"}
+                      className="document-list__preview-img"
+                    />
+                  </a>
+                )}
               </div>
               <div className="document-list__actions">
                 {fileUrl && (
