@@ -6,10 +6,22 @@ const path = require("path");
 const { ethers } = hre;
 
 const ROLES = [
-  { name: "Seller", note: "Người bán, deploy contract, sở hữu NFT ban đầu" },
-  { name: "Buyer", note: "Người mua, đặt cọc nhiều lần, thanh toán phần còn lại" },
-  { name: "Inspector", note: "Người kiểm định, độc lập với seller" },
-  { name: "Stranger", note: "Tài khoản ngoài giao dịch, dùng để test phân quyền" },
+  {
+    name: "Seller / Chủ nhà",
+    note: "Deploy contract; bán NFT #1–#6 qua Escrow; chủ nhà của NFT #7 cho thuê",
+  },
+  {
+    name: "Buyer / Người thuê",
+    note: "Đặt cọc, mua bất động sản; hoặc thuê NFT #7",
+  },
+  {
+    name: "Inspector",
+    note: "Kiểm định và finalize giao dịch mua bán; không được làm buyer",
+  },
+  {
+    name: "Người thuê 2",
+    note: "Ngoài giao dịch mua bán; dùng để thuê hoặc test phân quyền",
+  },
   { name: "Dự phòng", note: "Tài khoản thêm để thử nghiệm" },
 ];
 
@@ -72,6 +84,13 @@ async function main() {
     "2. Chọn **Add account → Import account** và dán private key của vai trò cần dùng.",
     "3. Đặt tên tài khoản theo vai trò (Seller, Buyer...) để khỏi nhầm.",
     "4. Nếu restart `npx hardhat node`, vào **Settings → Advanced → Clear activity tab data** để xóa nonce cũ.",
+    "",
+    "## Ghi chú vai trò",
+    "",
+    "- Seller không được tự mua bất động sản của mình; Inspector không được làm buyer (contract chặn).",
+    "- Chủ nhà (tài khoản 0) không thuê được nhà của mình; dùng tài khoản 1 hoặc 3 để thuê NFT #7.",
+    "- Tiền bán, tiền thuê và tiền cọc hoàn lại không tự về ví: bấm **Rút tiền** trên banner.",
+    "- Kịch bản demo chi tiết: xem README.md.",
     ""
   );
 

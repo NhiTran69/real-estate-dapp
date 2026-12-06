@@ -6,15 +6,15 @@
 
 | # | Vai trò | Địa chỉ rút gọn | Ghi chú |
 |---|---------|-----------------|---------|
-| 0 | **Seller** | `0xf39F...2266` | Người bán, deploy contract, sở hữu 3 NFT ban đầu |
-| 1 | **Buyer** | `0x7099...79C8` | Người mua, đặt cọc và phê duyệt |
-| 2 | **Inspector** | `0x3C44...93BC` | Người kiểm định bất động sản |
-| 3 | **Dự phòng 2** | `0x90F7...b906` | Tài khoản thêm để thử nghiệm (không còn vai trò lender) |
-| 4 | **Dự phòng 3** | `0x15d3...6A65` | Tài khoản thêm để thử nghiệm |
+| 0 | **Seller / Chủ nhà** | `0xf39F...2266` | Deploy contract; bán NFT #1–#6 qua Escrow; chủ nhà của NFT #7 cho thuê |
+| 1 | **Buyer / Người thuê** | `0x7099...79C8` | Đặt cọc, mua bất động sản; hoặc thuê NFT #7 |
+| 2 | **Inspector** | `0x3C44...93BC` | Kiểm định và finalize giao dịch mua bán; không được làm buyer |
+| 3 | **Người thuê 2** | `0x90F7...b906` | Ngoài giao dịch mua bán; dùng để thuê hoặc test phân quyền |
+| 4 | **Dự phòng** | `0x15d3...6A65` | Tài khoản thêm để thử nghiệm |
 
 ## Chi tiết từng tài khoản
 
-### Tài khoản 0 — Seller
+### Tài khoản 0 — Seller / Chủ nhà
 
 **Địa chỉ**
 ```
@@ -25,7 +25,7 @@
 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
 ```
 
-### Tài khoản 1 — Buyer
+### Tài khoản 1 — Buyer / Người thuê
 
 **Địa chỉ**
 ```
@@ -47,7 +47,7 @@
 0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a
 ```
 
-### Tài khoản 3 — Dự phòng 2
+### Tài khoản 3 — Người thuê 2
 
 **Địa chỉ**
 ```
@@ -58,7 +58,7 @@
 0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6
 ```
 
-### Tài khoản 4 — Dự phòng 3
+### Tài khoản 4 — Dự phòng
 
 **Địa chỉ**
 ```
@@ -75,3 +75,10 @@
 2. Chọn **Add account → Import account** và dán private key của vai trò cần dùng.
 3. Đặt tên tài khoản theo vai trò (Seller, Buyer...) để khỏi nhầm.
 4. Nếu restart `npx hardhat node`, vào **Settings → Advanced → Clear activity tab data** để xóa nonce cũ.
+
+## Ghi chú vai trò
+
+- Seller không được tự mua bất động sản của mình; Inspector không được làm buyer (contract chặn).
+- Chủ nhà (tài khoản 0) không thuê được nhà của mình; dùng tài khoản 1 hoặc 3 để thuê NFT #7.
+- Tiền bán, tiền thuê và tiền cọc hoàn lại không tự về ví: bấm **Rút tiền** trên banner.
+- Kịch bản demo chi tiết: xem README.md.
