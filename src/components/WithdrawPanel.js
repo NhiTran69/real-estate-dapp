@@ -6,24 +6,32 @@ import { ethers } from "ethers";
  * hoặc tiền bán khi giao dịch hoàn tất) và cho phép rút về ví.
  * Escrow dùng cơ chế pull payment: tiền không tự chuyển mà người nhận phải rút.
  */
-function WithdrawPanel({ escrow, account, refreshKey = 0 }) {
+function WithdrawPanel({
+  contract,
+  escrow,
+  account,
+  refreshKey = 0,
+  sourceLabel = "tiền hoàn cọc hoặc tiền bán bất động sản",
+}) {
+  // `escrow` giữ để tương thích; Rental và Escrow có cùng interface rút tiền.
+  const target = contract || escrow;
   const [pending, setPending] = useState(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState("info");
 
   const loadPending = useCallback(async () => {
-    if (!escrow || !account) {
+    if (!target || !account) {
       setPending(null);
       return;
     }
     try {
-      setPending(await escrow.pendingWithdrawals(account));
+      setPending(await target.pendingWithdrawals(account));
     } catch (error) {
       console.error("Không thể đọc số tiền chờ rút:", error);
       setPending(null);
     }
-  }, [escrow, account]);
+  }, [target, account]);
 
   useEffect(() => {
     setMessage("");
@@ -37,13 +45,13 @@ function WithdrawPanel({ escrow, account, refreshKey = 0 }) {
       setBusy(true);
       setMessageType("info");
       setMessage("Đang gửi giao dịch rút tiền...");
-      const transaction = await escrow.withdraw();
+      const transaction = await target.withdraw();
       setMessage(`Đang chờ xác nhận giao dịch ${transaction.hash}...`);
       const receipt = await transaction.wait();
       if (!receipt || receipt.status !== 1) {
         throw new Error("Giao dịch rút tiền thất bại trên blockchain.");
       }
-      const remaining = await escrow.pendingWithdrawals(account);
+      const remaining = await target.pendingWithdrawals(account);
       if (!remaining.isZero()) {
         throw new Error("Blockchain chưa ghi nhận việc rút tiền.");
       }
@@ -79,7 +87,7 @@ function WithdrawPanel({ escrow, account, refreshKey = 0 }) {
         {hasPending
           ? `Bạn có ${ethers.utils.formatEther(
               pending
-            )} ETH đang chờ rút (tiền hoàn cọc hoặc tiền bán bất động sản).`
+            )} ETH đang chờ rút (${sourceLabel}).`
           : ""}
         {message && ` ${message}`}
       </span>

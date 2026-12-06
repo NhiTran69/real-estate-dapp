@@ -32,6 +32,9 @@ const PROPERTIES = [
 ];
 const LIST_ON_DEPLOY = true; // niêm yết sẵn để frontend có dữ liệu
 
+// Property mẫu cho thuê (token #7): tiền thuê/tháng, tiền cọc (ETH), số tháng
+const RENTAL_SAMPLE = { monthlyRent: "0.5", deposit: "1", months: 12 };
+
 async function exportAbi(name) {
   const artifact = await hre.artifacts.readArtifact(name);
   fs.mkdirSync(ABI_DIR, { recursive: true });
@@ -84,9 +87,36 @@ async function main() {
     console.log(`Đã niêm yết ${PROPERTIES.length} property`);
   }
 
-  // 5. Xuất ABI và cập nhật config.json
+  // 5. Deploy Rental (sau Escrow để giữ nguyên địa chỉ các contract cũ)
+  const Rental = await ethers.getContractFactory("Rental");
+  const rental = await Rental.deploy(addressOf(realEstate));
+  await waitDeploy(rental);
+  console.log("Rental    :", addressOf(rental));
+
+  // 6. Mint và niêm yết 1 property cho thuê mẫu
+  if (LIST_ON_DEPLOY) {
+    const rentId = PROPERTIES.length + 1;
+    await (
+      await realEstate.connect(seller).mint(`${BASE_URI}/${rentId}.json`)
+    ).wait();
+    await (await realEstate.connect(seller).approve(addressOf(rental), rentId)).wait();
+    await (
+      await rental
+        .connect(seller)
+        .listForRent(
+          rentId,
+          parseEther(RENTAL_SAMPLE.monthlyRent),
+          parseEther(RENTAL_SAMPLE.deposit),
+          RENTAL_SAMPLE.months
+        )
+    ).wait();
+    console.log(`Đã niêm yết property #${rentId} cho thuê`);
+  }
+
+  // 7. Xuất ABI và cập nhật config.json
   await exportAbi("Escrow");
   await exportAbi("RealEstate");
+  await exportAbi("Rental");
 
   let config = {};
   try {
@@ -97,6 +127,7 @@ async function main() {
   config[String(chainId)] = {
     realEstate: { address: addressOf(realEstate) },
     escrow: { address: addressOf(escrow) },
+    rental: { address: addressOf(rental) },
   };
   fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2));
   console.log("Đã xuất src/abis/*.json và src/config.json");
@@ -105,6 +136,7 @@ async function main() {
   console.log("  seller    :", seller.address);
   console.log("  buyer     :", buyer.address);
   console.log("  inspector :", inspectorAddress);
+  console.log("  landlord  :", seller.address, "(property cho thuê mẫu)");
 }
 
 main().catch((e) => {

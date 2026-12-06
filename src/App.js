@@ -9,6 +9,7 @@ import WithdrawPanel from "./components/WithdrawPanel";
 import "./styles.css";
 import escrowAbi from "./abis/Escrow.json";
 import realEstateAbi from "./abis/RealEstate.json";
+import rentalAbi from "./abis/Rental.json";
 import config from "./config.json";
 import { fetchJSONFromIPFS, resolveIPFSUrl } from "./utils/ipfs";
 import { getReadOnlyContracts } from "./utils/readOnlyContracts";
@@ -40,6 +41,7 @@ function App() {
   const [account, setAccount] = useState("");
   const [escrow, setEscrow] = useState(null);
   const [realEstate, setRealEstate] = useState(null);
+  const [rental, setRental] = useState(null);
   const [properties, setProperties] = useState([]);
   const [currentView, setCurrentView] = useState("properties"); // 'properties' | 'rent' | 'sell'
   const [connecting, setConnecting] = useState(false);
@@ -50,6 +52,7 @@ function App() {
   const [readOnly, setReadOnly] = useState({
     realEstate: null,
     escrow: null,
+    rental: null,
     properties: [],
   });
 
@@ -136,6 +139,7 @@ function App() {
     setAccount("");
     setEscrow(null);
     setRealEstate(null);
+    setRental(null);
     setProperties([]);
     setSelectedProperty(null);
   }, []);
@@ -195,12 +199,17 @@ function App() {
           realEstateAbi,
           web3Signer
         );
+        // Rental là tùy chọn: chỉ có khi config.json đã có địa chỉ.
+        const rentalContract = networkConfig.rental
+          ? new ethers.Contract(networkConfig.rental.address, rentalAbi, web3Signer)
+          : null;
 
         await loadProperties(realEstateContract);
 
         setAccount(nextAccount);
         setEscrow(escrowContract);
         setRealEstate(realEstateContract);
+        setRental(rentalContract);
         setSelectedProperty(null);
         setWalletError("");
       } catch (error) {
@@ -307,9 +316,17 @@ function App() {
 
       {account && (
         <WithdrawPanel
-          escrow={escrow}
+          contract={escrow}
           account={account}
           refreshKey={withdrawRefreshKey}
+        />
+      )}
+      {account && rental && (
+        <WithdrawPanel
+          contract={rental}
+          account={account}
+          refreshKey={withdrawRefreshKey}
+          sourceLabel="tiền thuê nhận được hoặc tiền cọc thuê được hoàn"
         />
       )}
 
@@ -329,6 +346,7 @@ function App() {
         {currentView === "rent" ? (
           <RentPage
             realEstate={realEstate}
+            rental={rental}
             account={account}
             onBack={() => setCurrentView("properties")}
             onPropertyListed={refreshProperties}
@@ -349,6 +367,7 @@ function App() {
             onClose={() => setSelectedProperty(null)}
             escrow={escrow || readOnly.escrow}
             realEstate={realEstate || readOnly.realEstate}
+            rental={account ? rental : readOnly.rental}
             account={account}
             onRefreshProperties={refreshProperties}
           />

@@ -144,7 +144,13 @@ const render = async (element) => {
   };
 };
 
-const renderHome = ({ escrow, account, property = SALE_PROPERTY, onClose = jest.fn() }) =>
+const renderHome = ({
+  escrow,
+  account,
+  property = SALE_PROPERTY,
+  onClose = jest.fn(),
+  rental = null,
+}) =>
   render(
     <Home
       properties={[property]}
@@ -153,6 +159,7 @@ const renderHome = ({ escrow, account, property = SALE_PROPERTY, onClose = jest.
       onClose={onClose}
       escrow={escrow}
       realEstate={createRealEstate()}
+      rental={rental}
       account={account}
       onRefreshProperties={jest.fn().mockResolvedValue()}
     />
@@ -329,5 +336,105 @@ describe("Hiển thị giá theo loại tin", () => {
     );
     expect(prices[0]).toBe("20 ETH");
     expect(prices[1]).toBe("500 USD/tháng · Cho thuê");
+  });
+});
+
+describe("Home cho thuê on-chain", () => {
+  let view;
+  const ONCHAIN_RENT = {
+    id: 7,
+    name: "Riverside Apartment",
+    listingType: "rent",
+    rentCurrency: "ETH",
+    monthlyRent: "0.5",
+    price: "0.5",
+    address: "27 Bach Dang",
+    image: "",
+  };
+
+  const createRental = (initial) => {
+    let state = initial;
+    return {
+      rentals: jest.fn(async () => state),
+      nextPaymentDue: jest.fn(async () => ethers.constants.Zero),
+      leaseEnd: jest.fn(async () =>
+        state.status === 2 ? ethers.BigNumber.from(1) : ethers.constants.Zero
+      ),
+      isOverdue: jest.fn(async () => false),
+      provider: { getBlock: jest.fn(async () => ({ timestamp: 2 })) },
+      endLease: jest.fn(async () => {
+        state = { status: 0 };
+        return okTx();
+      }),
+    };
+  };
+
+  const listing = (overrides = {}) => ({
+    status: 1,
+    landlord: SELLER,
+    tenant: ZERO,
+    monthlyRent: eth("0.5"),
+    securityDeposit: eth("1"),
+    leaseMonths: ethers.BigNumber.from(12),
+    paidMonths: ethers.constants.Zero,
+    startTime: ethers.constants.Zero,
+    ...overrides,
+  });
+
+  beforeEach(() => {
+    jest.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    if (view) view.cleanup();
+    view = null;
+    jest.restoreAllMocks();
+  });
+
+  const notListedEscrow = () =>
+    createEscrow({
+      listed: false,
+      seller: ZERO,
+      purchasePrice: ethers.constants.Zero,
+      escrowAmount: ethers.constants.Zero,
+    });
+
+  it("hiển thị panel cho thuê với giá ETH thay cho thông báo tin USD", async () => {
+    view = await renderHome({
+      escrow: notListedEscrow(),
+      account: BUYER,
+      property: ONCHAIN_RENT,
+      rental: createRental(listing()),
+    });
+
+    expect(view.container.querySelector(".home__overview h2").textContent).toBe(
+      "0.5 ETH/tháng"
+    );
+    expect(view.container.querySelector(".rental-panel")).not.toBeNull();
+    expect(view.container.textContent).toContain("Thuê ngay (1.5 ETH)");
+    expect(view.container.textContent).not.toContain("giá thuê tính bằng USD");
+  });
+
+  it("kết thúc hợp đồng: panel biến mất nhưng vẫn hiện thông báo thành công", async () => {
+    const rental = createRental(
+      listing({
+        status: 2,
+        tenant: BUYER,
+        paidMonths: ethers.BigNumber.from(12),
+        startTime: ethers.BigNumber.from(1),
+      })
+    );
+    view = await renderHome({
+      escrow: notListedEscrow(),
+      account: BUYER,
+      property: ONCHAIN_RENT,
+      rental,
+    });
+
+    await click(findButton(view.container, "Kết thúc hợp đồng"));
+
+    expect(rental.endLease).toHaveBeenCalledWith(7);
+    expect(view.container.querySelector(".rental-panel")).toBeNull();
+    expect(view.container.textContent).toContain("Hợp đồng đã kết thúc");
   });
 });

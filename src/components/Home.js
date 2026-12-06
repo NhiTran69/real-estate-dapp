@@ -4,6 +4,7 @@ import Card from "./Card";
 import DocumentForm from "./DocumentForm";
 import DocumentList from "./DocumentList";
 import ContactAgentForm from "./ContactAgentForm";
+import RentalPanel, { loadRentalInfo } from "./RentalPanel";
 import IPFSImage from "./IPFSImage";
 import { getIPFSUrl } from "../utils/ipfs";
 import useIPFSStatus from "../utils/useIPFSStatus";
@@ -18,6 +19,7 @@ function Home({
   onClose,
   escrow,
   realEstate,
+  rental = null,
   account,
   onRefreshProperties,
 }) {
@@ -31,6 +33,25 @@ function Home({
   const [busy, setBusy] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
   const [currentOwner, setCurrentOwner] = useState("");
+  // Trạng thái cho thuê on-chain (null nếu token không được niêm yết cho thuê).
+  const [rentalInfo, setRentalInfo] = useState(null);
+
+  const reloadRentalInfo = useCallback(async () => {
+    if (!rental || !selectedProperty) {
+      setRentalInfo(null);
+      return;
+    }
+    try {
+      setRentalInfo(await loadRentalInfo(rental, selectedProperty.id));
+    } catch (error) {
+      console.error("Không thể đọc trạng thái cho thuê:", error);
+      setRentalInfo(null);
+    }
+  }, [rental, selectedProperty]);
+
+  useEffect(() => {
+    reloadRentalInfo();
+  }, [reloadRentalInfo, account]);
   const { configured: ipfsReady } = useIPFSStatus();
 
   // Đóng popup chi tiết bằng phím Escape (trừ khi đang mở form liên hệ).
@@ -229,7 +250,7 @@ function Home({
       }
     };
     loadOwner();
-  }, [realEstate, selectedProperty, account, escrowData?.listed]);
+  }, [realEstate, selectedProperty, account, escrowData?.listed, rentalInfo?.status]);
 
   /**
    * Nhận payload đã upload IPFS từ DocumentForm và ghi on-chain đúng một lần.
@@ -253,7 +274,17 @@ function Home({
       );
 
       const transaction =
-        escrowData?.listed && isCurrentSeller
+        rentalInfo && isRentalLandlord
+          ? await rental.addPropertyDocument(
+              selectedProperty.id,
+              payload.fileCid,
+              payload.metadataCid,
+              payload.name,
+              payload.description || "",
+              payload.fileType || "application/octet-stream",
+              payload.fileSize || 0
+            )
+          : escrowData?.listed && isCurrentSeller
           ? await escrow.addPropertyDocument(
               selectedProperty.id,
               payload.fileCid,
@@ -646,6 +677,10 @@ function Home({
     Boolean(escrowData?.inspector) &&
     Boolean(account) &&
     escrowData.inspector.toLowerCase() === account.toLowerCase();
+  const isRentalLandlord =
+    Boolean(rentalInfo) &&
+    Boolean(account) &&
+    rentalInfo.landlord.toLowerCase() === account.toLowerCase();
   const isCurrentOwner =
     Boolean(currentOwner) &&
     Boolean(account) &&
@@ -753,7 +788,7 @@ function Home({
                 </p>
               )}
 
-              {escrowData && !isListed && (
+              {escrowData && !isListed && !rentalInfo && (
                 <p>
                   {escrowData.cancellationReason === 1
                     ? "Seller đã từ chối bán property này."
@@ -814,6 +849,20 @@ function Home({
                 </div>
               )}
 
+              {rentalInfo && (
+                <RentalPanel
+                  rental={rental}
+                  tokenId={selectedProperty.id}
+                  info={rentalInfo}
+                  account={account}
+                  onChanged={async (message) => {
+                    await reloadRentalInfo();
+                    if (onRefreshProperties) await onRefreshProperties();
+                    if (message) showStatus(message, "success");
+                  }}
+                />
+              )}
+
               {transactionStatus && (
                 <p
                   className={`transaction-status transaction-status--${transactionStatusType}`}
@@ -840,7 +889,7 @@ function Home({
                       className="document-list"
                     />
 
-                    {(isCurrentSeller || isCurrentOwner) && (
+                    {(isCurrentSeller || isCurrentOwner || isRentalLandlord) && (
                       <DocumentForm
                         tokenId={selectedProperty.id}
                         onDocumentAdded={handleAddDocument}

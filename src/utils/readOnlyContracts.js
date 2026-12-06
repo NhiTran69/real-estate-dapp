@@ -1,6 +1,7 @@
 import { ethers } from "ethers";
 import escrowAbi from "../abis/Escrow.json";
 import realEstateAbi from "../abis/RealEstate.json";
+import rentalAbi from "../abis/Rental.json";
 import config from "../config.json";
 
 export const DEFAULT_READONLY_RPC_URL = "http://127.0.0.1:8545";
@@ -39,6 +40,9 @@ export async function getReadOnlyContracts(
         escrowAbi,
         provider
       ),
+      rental: networkConfig.rental
+        ? new ethers.Contract(networkConfig.rental.address, rentalAbi, provider)
+        : null,
     };
   } catch (error) {
     console.warn("Không thể kết nối RPC chỉ đọc:", error.message);
