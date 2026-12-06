@@ -285,6 +285,11 @@ input {
   width: 100%;
 }
 
+.card:focus-visible {
+  outline: 3px solid #2563eb;
+  outline-offset: 2px;
+}
+
 .card:hover {
   box-shadow: 1px 1px 5px var(--gray);
 }

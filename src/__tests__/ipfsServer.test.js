@@ -150,6 +150,90 @@ describe("IPFS Proxy Server", () => {
       text: async () => JSON.stringify({ IpfsHash: VALID_CID }),
     });
 
+  it("pin-file: chuyển nguyên multipart tới Pinata và trả CID + URL gateway", async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ IpfsHash: VALID_CID, PinSize: 3 }),
+    });
+    const app = createApp({
+      env: { PINATA_JWT: "super-secret-jwt", IPFS_GATEWAY: "https://gw.example/ipfs" },
+      fetchImpl: fetchMock,
+    });
+
+    const CRLF = String.fromCharCode(13, 10);
+    const body = [
+      "--b",
+      'Content-Disposition: form-data; name="file"; filename="a.txt"',
+      "Content-Type: text/plain",
+      "",
+      "abc",
+      "--b--",
+      "",
+    ].join(CRLF);
+    const res = await invokeApp(app, "POST", "/api/ipfs/pin-file", body, {
+      "Content-Type": "multipart/form-data; boundary=b",
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      cid: VALID_CID,
+      url: `https://gw.example/ipfs/${VALID_CID}`,
+      size: 3,
+    });
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(url).toBe("https://api.pinata.cloud/pinning/pinFileToIPFS");
+    expect(options.headers["Content-Type"]).toBe("multipart/form-data; boundary=b");
+    expect(options.body.toString()).toBe(body);
+    expect(JSON.stringify(res.body)).not.toContain("super-secret-jwt");
+  });
+
+  it("pin-file: trả 413 khi file vượt giới hạn và không gọi Pinata", async () => {
+    const fetchMock = jest.fn();
+    const app = createApp({
+      env: { PINATA_JWT: "jwt", IPFS_MAX_FILE_SIZE_MB: "0.5" },
+      fetchImpl: fetchMock,
+    });
+
+    // Giới hạn = 0.5 MB + 1 MB overhead multipart; gửi 2 MB.
+    const res = await invokeApp(
+      app,
+      "POST",
+      "/api/ipfs/pin-file",
+      Buffer.alloc(2 * 1024 * 1024, 1),
+      { "Content-Type": "multipart/form-data; boundary=b" }
+    );
+
+    expect(res.status).toBe(413);
+    expect(res.body.error).toContain("vượt quá giới hạn");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("pin-file: trả 400 khi không phải multipart", async () => {
+    const app = createApp({ env: { PINATA_JWT: "jwt" }, fetchImpl: jest.fn() });
+    const res = await invokeApp(app, "POST", "/api/ipfs/pin-file", "{}", {
+      "Content-Type": "application/json",
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("pin-json: trả 502 khi Pinata không trả CID hợp lệ", async () => {
+    const app = createApp({
+      env: { PINATA_JWT: "jwt" },
+      fetchImpl: jest.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ IpfsHash: "bad" }),
+      }),
+    });
+    const body = JSON.stringify({ name: "x" });
+    const res = await invokeApp(app, "POST", "/api/ipfs/pin-json", body, {
+      "Content-Type": "application/json",
+      "Content-Length": String(Buffer.byteLength(body)),
+    });
+    expect(res.status).toBe(502);
+  });
+
   it("CORS: trả đúng origin được phép thay vì *", async () => {
     const app = createApp({ env: { PINATA_JWT: "jwt" }, fetchImpl: pinataOk() });
 

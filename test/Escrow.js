@@ -205,6 +205,20 @@ describe("RealEstate + Escrow", () => {
       expect(await escrow.buyerDeposit(NFT_ID)).to.equal(eth(PRICE));
     });
 
+    it("seller không được tự đặt cọc mua property của mình", async () => {
+      await expect(depositDeposit(ESCROW, seller)).to.be.revertedWith(
+        "Seller cannot be buyer"
+      );
+      expect(await escrow.buyer(NFT_ID)).to.equal(ZERO_ADDRESS);
+    });
+
+    it("inspector không được làm buyer", async () => {
+      await expect(depositDeposit(ESCROW, inspector)).to.be.revertedWith(
+        "Inspector cannot be buyer"
+      );
+      expect(await escrow.buyer(NFT_ID)).to.equal(ZERO_ADDRESS);
+    });
+
     it("từ chối cọc khi NFT chưa list", async () => {
       const otherId = await mintProperty(other);
       await expect(

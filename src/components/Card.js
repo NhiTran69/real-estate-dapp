@@ -2,8 +2,22 @@ import IPFSImage from "./IPFSImage";
 import { formatPropertyPrice, isRentProperty } from "../utils/propertyPrice";
 
 function Card({ property, onSelect }) {
+  const handleKeyDown = (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      onSelect(property);
+    }
+  };
+
   return (
-    <article className="card" onClick={() => onSelect(property)}>
+    <article
+      className="card"
+      role="button"
+      tabIndex={0}
+      aria-label={`Xem chi tiết ${property.name || `bất động sản #${property.id}`}`}
+      onClick={() => onSelect(property)}
+      onKeyDown={handleKeyDown}
+    >
       <div className="card__image">
         <IPFSImage
           src={property.image}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 const INQUIRY_STORAGE_KEY = "real-estate-dapp:inquiries";
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -24,6 +24,14 @@ function ContactAgentForm({ property, account, onClose }) {
   const [sending, setSending] = useState(false);
   const [sentInquiry, setSentInquiry] = useState(null);
   const [successMessage, setSuccessMessage] = useState("");
+
+  useEffect(() => {
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
 
   const updateField = (field, value) => {
     setForm((current) => ({ ...current, [field]: value }));

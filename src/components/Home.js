@@ -33,6 +33,16 @@ function Home({
   const [currentOwner, setCurrentOwner] = useState("");
   const { configured: ipfsReady } = useIPFSStatus();
 
+  // Đóng popup chi tiết bằng phím Escape (trừ khi đang mở form liên hệ).
+  useEffect(() => {
+    if (!selectedProperty || contactOpen) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [selectedProperty, contactOpen, onClose]);
+
   const showStatus = (message, type = "info") => {
     setTransactionStatus(message);
     setTransactionStatusType(type);
@@ -849,7 +859,7 @@ function Home({
                   </p>
                 )}
 
-                {isListed && !hasBuyer && !isCurrentSeller && (
+                {isListed && !hasBuyer && !isCurrentSeller && !isCurrentInspector && (
                   <>
                     <button
                       className="home__buy"

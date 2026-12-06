@@ -122,6 +122,10 @@ contract Escrow {
 
         address currentBuyer = buyer[_nftID];
         if (currentBuyer == address(0)) {
+            // Tránh xung đột lợi ích: seller không tự mua, inspector (người
+            // kiểm định và finalize) không được làm buyer.
+            require(msg.sender != sellerOf[_nftID], "Seller cannot be buyer");
+            require(msg.sender != inspector, "Inspector cannot be buyer");
             buyer[_nftID] = msg.sender;
         } else {
             require(msg.sender == currentBuyer, "Only buyer can call this method");

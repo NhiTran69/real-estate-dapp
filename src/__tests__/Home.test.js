@@ -144,13 +144,13 @@ const render = async (element) => {
   };
 };
 
-const renderHome = ({ escrow, account, property = SALE_PROPERTY }) =>
+const renderHome = ({ escrow, account, property = SALE_PROPERTY, onClose = jest.fn() }) =>
   render(
     <Home
       properties={[property]}
       selectedProperty={property}
       onSelectProperty={jest.fn()}
-      onClose={jest.fn()}
+      onClose={onClose}
       escrow={escrow}
       realEstate={createRealEstate()}
       account={account}
@@ -251,6 +251,41 @@ describe("Home escrow flow", () => {
 
     expect(escrow.finalizeSale).toHaveBeenCalledWith(1);
     expect(view.container.textContent).toContain("Giao dịch đã hoàn tất");
+  });
+});
+
+describe("Home quyền và bàn phím", () => {
+  let view;
+
+  beforeEach(() => {
+    jest.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    if (view) view.cleanup();
+    view = null;
+    jest.restoreAllMocks();
+  });
+
+  it("inspector không thấy nút mua/đặt cọc", async () => {
+    view = await renderHome({ escrow: createEscrow(), account: INSPECTOR });
+    expect(findButton(view.container, "Buy (full price)")).toBeUndefined();
+    expect(findButton(view.container, "Deposit")).toBeUndefined();
+  });
+
+  it("seller không thấy nút mua/đặt cọc trên tài sản của mình", async () => {
+    view = await renderHome({ escrow: createEscrow(), account: SELLER });
+    expect(findButton(view.container, "Buy (full price)")).toBeUndefined();
+  });
+
+  it("đóng popup chi tiết bằng phím Escape", async () => {
+    const onClose = jest.fn();
+    view = await renderHome({ escrow: createEscrow(), account: BUYER, onClose });
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
 
