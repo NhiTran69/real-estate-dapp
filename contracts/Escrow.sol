@@ -25,6 +25,16 @@ contract Escrow {
     address public nftAddress;       // Địa chỉ contract RealEstate (ERC721)
     address public inspector;        // Người kiểm định bất động sản
 
+    // Thời hạn ký quỹ tính từ lần đặt cọc đầu tiên. Quá hạn mà giao dịch chưa
+    // hoàn tất thì buyer hoặc seller được hủy để tránh kẹt tiền cọc / NFT.
+    uint256 public constant DEFAULT_ESCROW_DURATION = 7 days;
+
+    // Lý do hủy (cancellationReason / SaleCancelled.reason)
+    uint8 public constant CANCEL_BY_SELLER = 1;
+    uint8 public constant CANCEL_BY_BUYER = 2;
+    uint8 public constant CANCEL_BY_INSPECTOR = 3;
+    uint8 public constant CANCEL_EXPIRED = 4;
+
 
     mapping(uint256 => bool) public isListed;          // NFT đã được niêm yết chưa
     mapping(uint256 => uint256) public purchasePrice;  // Giá bán
@@ -41,6 +51,7 @@ contract Escrow {
     mapping(uint256 => address) public completedBuyer;
     mapping(uint256 => address) public completedSeller;
     mapping(uint256 => uint8) public cancellationReason;
+    mapping(uint256 => uint256) public escrowDeadline; // 0 nếu chưa có buyer
 
     // Pull payment: tiền hoàn/tiền bán được ghi nhận vào đây và người nhận tự
     // gọi withdraw(). Nhờ vậy một địa chỉ từ chối nhận ETH (contract revert
@@ -66,6 +77,11 @@ contract Escrow {
         uint256 totalDeposit
     );
     event SaleApproved(uint256 indexed tokenId, address indexed seller);
+    event SaleCancelled(
+        uint256 indexed tokenId,
+        address indexed triggeredBy,
+        uint8 reason
+    );
     event Withdrawal(address indexed account, uint256 amount);
 
     modifier onlyBuyer(uint256 _nftID) {
@@ -127,6 +143,7 @@ contract Escrow {
             require(msg.sender != sellerOf[_nftID], "Seller cannot be buyer");
             require(msg.sender != inspector, "Inspector cannot be buyer");
             buyer[_nftID] = msg.sender;
+            escrowDeadline[_nftID] = block.timestamp + DEFAULT_ESCROW_DURATION;
         } else {
             require(msg.sender == currentBuyer, "Only buyer can call this method");
         }
@@ -249,19 +266,45 @@ contract Escrow {
         require(!inspectionPassed[_nftID], "Inspection already passed");
         require(!approval[_nftID][sellerOf[_nftID]], "Sale already approved");
 
+        uint8 reason;
+        if (msg.sender == sellerOf[_nftID]) {
+            reason = CANCEL_BY_SELLER;
+        } else if (msg.sender == buyer[_nftID]) {
+            reason = CANCEL_BY_BUYER;
+        } else {
+            reason = CANCEL_BY_INSPECTOR;
+        }
+        _cancel(_nftID, reason);
+    }
+
+    /**
+     * @dev Hủy giao dịch quá hạn ký quỹ (học từ Propy Smart Escrow): nếu sau
+     * escrowDeadline giao dịch vẫn chưa finalize (ví dụ inspector/seller trì
+     * hoãn sau bước kiểm định), buyer hoặc seller được hủy bất kể trạng thái
+     * inspection/approve. Buyer được hoàn toàn bộ cọc, NFT về seller.
+     */
+    function cancelExpiredSale(uint256 _nftID) public {
+        require(isListed[_nftID], "NFT not listed");
+        require(escrowDeadline[_nftID] != 0, "No buyer yet");
+        require(
+            msg.sender == buyer[_nftID] || msg.sender == sellerOf[_nftID],
+            "Not authorized"
+        );
+        require(
+            block.timestamp > escrowDeadline[_nftID],
+            "Escrow not expired"
+        );
+        _cancel(_nftID, CANCEL_EXPIRED);
+    }
+
+    function _cancel(uint256 _nftID, uint8 _reason) private {
         address _buyer = buyer[_nftID];
         uint256 buyerRefund = buyerDeposit[_nftID];
         address payable _seller = sellerOf[_nftID];
 
-        if (msg.sender == _seller) {
-            cancellationReason[_nftID] = 1;
-        } else if (msg.sender == _buyer) {
-            cancellationReason[_nftID] = 2;
-        } else {
-            cancellationReason[_nftID] = 3;
-        }
-
+        cancellationReason[_nftID] = _reason;
         _resetSale(_nftID);
+        emit SaleCancelled(_nftID, msg.sender, _reason);
 
         // Trả NFT về seller
         IERC721(nftAddress).transferFrom(
@@ -303,5 +346,6 @@ contract Escrow {
         delete paymentCompleted[_nftID];
         delete approval[_nftID][sellerOf[_nftID]];
         delete sellerOf[_nftID];
+        delete escrowDeadline[_nftID];
     }
 }

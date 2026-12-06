@@ -2,6 +2,7 @@
 // Test suite bám theo interface hiện tại của contracts/Escrow.sol và contracts/RealEstate.sol.
 const { ethers } = require("hardhat");
 const { expect } = require("chai");
+const { time } = require("@nomicfoundation/hardhat-network-helpers");
 
 describe("RealEstate + Escrow", () => {
   const NFT_ID = 1;
@@ -446,6 +447,84 @@ describe("RealEstate + Escrow", () => {
       expect(await escrow.purchasePrice(NFT_ID)).to.equal(eth("12"));
       expect(await escrow.escrowAmount(NFT_ID)).to.equal(eth("6"));
       expect(await escrow.buyer(NFT_ID)).to.equal(ZERO_ADDRESS);
+    });
+  });
+
+  describe("Escrow deadline (quá hạn)", () => {
+    const DURATION = 7 * 24 * 60 * 60;
+
+    beforeEach(async () => {
+      await listProperty();
+    });
+
+    it("ghi nhận escrowDeadline khi buyer đầu tiên đặt cọc, không đổi khi nạp thêm", async () => {
+      expect(await escrow.escrowDeadline(NFT_ID)).to.equal(0);
+      await depositDeposit("2");
+      const deadline = await escrow.escrowDeadline(NFT_ID);
+      expect(deadline).to.equal((await time.latest()) + DURATION);
+
+      await time.increase(60);
+      await depositDeposit("3");
+      expect(await escrow.escrowDeadline(NFT_ID)).to.equal(deadline);
+    });
+
+    it("không hủy quá hạn được trước deadline", async () => {
+      await depositDeposit(ESCROW);
+      await expect(
+        escrow.connect(buyer).cancelExpiredSale(NFT_ID)
+      ).to.be.revertedWith("Escrow not expired");
+    });
+
+    it("không hủy quá hạn được khi chưa có buyer", async () => {
+      await expect(
+        escrow.connect(seller).cancelExpiredSale(NFT_ID)
+      ).to.be.revertedWith("No buyer yet");
+    });
+
+    it("buyer hủy quá hạn sau khi inspection đạt và seller approve: hoàn cọc, NFT về seller", async () => {
+      await depositDeposit(ESCROW);
+      await passInspection();
+      await approveSale();
+      await time.increase(DURATION + 1);
+
+      await expect(escrow.connect(buyer).cancelExpiredSale(NFT_ID))
+        .to.emit(escrow, "SaleCancelled")
+        .withArgs(NFT_ID, buyer.address, 4)
+        .and.to.emit(escrow, "BuyerRefunded")
+        .withArgs(NFT_ID, buyer.address, eth(ESCROW));
+
+      expect(await realEstate.ownerOf(NFT_ID)).to.equal(seller.address);
+      expect(await escrow.isListed(NFT_ID)).to.equal(false);
+      expect(await escrow.cancellationReason(NFT_ID)).to.equal(4);
+      expect(await escrow.escrowDeadline(NFT_ID)).to.equal(0);
+      expect(await escrow.approval(NFT_ID, seller.address)).to.equal(false);
+      await expect(escrow.connect(buyer).withdraw()).to.changeEtherBalance(
+        buyer,
+        eth(ESCROW)
+      );
+    });
+
+    it("seller cũng được hủy quá hạn, người ngoài và inspector thì không", async () => {
+      await depositDeposit(ESCROW);
+      await time.increase(DURATION + 1);
+
+      await expect(
+        escrow.connect(stranger).cancelExpiredSale(NFT_ID)
+      ).to.be.revertedWith("Not authorized");
+      await expect(
+        escrow.connect(inspector).cancelExpiredSale(NFT_ID)
+      ).to.be.revertedWith("Not authorized");
+
+      await expect(escrow.connect(seller).cancelExpiredSale(NFT_ID))
+        .to.emit(escrow, "SaleCancelled")
+        .withArgs(NFT_ID, seller.address, 4);
+    });
+
+    it("cancelSale thường cũng phát SaleCancelled với lý do tương ứng", async () => {
+      await depositDeposit("2");
+      await expect(escrow.connect(buyer).cancelSale(NFT_ID))
+        .to.emit(escrow, "SaleCancelled")
+        .withArgs(NFT_ID, buyer.address, 2);
     });
   });
 

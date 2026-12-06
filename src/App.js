@@ -13,6 +13,11 @@ import rentalAbi from "./abis/Rental.json";
 import config from "./config.json";
 import { fetchJSONFromIPFS, resolveIPFSUrl } from "./utils/ipfs";
 import { getReadOnlyContracts } from "./utils/readOnlyContracts";
+import { readListingStatus } from "./utils/listingStatus";
+import { applyPropertyFilters, DEFAULT_FILTERS } from "./utils/propertyFilters";
+
+// Số token tải song song mỗi đợt (tránh bắn quá nhiều request IPFS/RPC một lúc).
+const FETCH_BATCH_SIZE = 6;
 
 const SUPPORTED_NETWORKS = Object.keys(config).join(", ");
 
@@ -37,6 +42,7 @@ function getWalletErrorMessage(error) {
 
 function App() {
   const [searchTerm, setSearchTerm] = useState("");
+  const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const [selectedProperty, setSelectedProperty] = useState(null);
   const [account, setAccount] = useState("");
   const [escrow, setEscrow] = useState(null);
@@ -58,64 +64,70 @@ function App() {
 
   const activeProperties = account ? properties : readOnly.properties;
 
-  const filteredProperties = useMemo(() => {
-    const term = searchTerm.trim().toLowerCase();
+  const filteredProperties = useMemo(
+    () => applyPropertyFilters(activeProperties, searchTerm, filters),
+    [activeProperties, searchTerm, filters]
+  );
 
-    if (!term) {
-      return activeProperties;
+  const loadProperty = useCallback(async ({ realEstate: contract, escrow, rental }, id) => {
+    const statusPromise = readListingStatus({ escrow, rental }, id);
+    try {
+      const tokenUri = await contract.tokenURI(id);
+      const metadata = await fetchJSONFromIPFS(tokenUri);
+
+      return {
+        id,
+        ...metadata,
+        image: metadata.image ? resolveIPFSUrl(metadata.image) : "",
+        listingStatus: await statusPromise,
+      };
+    } catch (error) {
+      console.error(`Không thể tải metadata của property #${id}:`, error);
+      // Vẫn hiển thị token để người dùng biết NFT tồn tại, nhưng đánh dấu lỗi
+      // thay vì làm hỏng toàn bộ danh sách.
+      return {
+        id,
+        name: `Property #${id}`,
+        price: "",
+        city: "",
+        address: "",
+        description: "Không thể tải metadata từ IPFS cho bất động sản này.",
+        image: "",
+        metadataError: true,
+        listingStatus: await statusPromise,
+      };
     }
-
-    return activeProperties.filter((property) =>
-      [property.name, property.city, property.address]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase()
-        .includes(term)
-    );
-  }, [activeProperties, searchTerm]);
-
-  const fetchProperties = useCallback(async (contract) => {
-    if (!contract) {
-      return [];
-    }
-
-    const totalSupply = await contract.totalSupply();
-    const supply = totalSupply.toNumber();
-    const loadedProperties = [];
-
-    for (let id = 1; id <= supply; id += 1) {
-      try {
-        const tokenUri = await contract.tokenURI(id);
-        const metadata = await fetchJSONFromIPFS(tokenUri);
-
-        loadedProperties.push({
-          id,
-          ...metadata,
-          image: metadata.image ? resolveIPFSUrl(metadata.image) : "",
-        });
-      } catch (error) {
-        console.error(`Không thể tải metadata của property #${id}:`, error);
-        // Vẫn hiển thị token để người dùng biết NFT tồn tại, nhưng đánh dấu lỗi
-        // thay vì làm hỏng toàn bộ danh sách.
-        loadedProperties.push({
-          id,
-          name: `Property #${id}`,
-          price: "",
-          city: "",
-          address: "",
-          description: "Không thể tải metadata từ IPFS cho bất động sản này.",
-          image: "",
-          metadataError: true,
-        });
-      }
-    }
-
-    return loadedProperties;
   }, []);
 
+  /**
+   * Tải metadata IPFS + trạng thái on-chain theo từng đợt song song
+   * (thay vì tuần tự từng token).
+   */
+  const fetchProperties = useCallback(
+    async (contracts) => {
+      if (!contracts?.realEstate) {
+        return [];
+      }
+
+      const supply = (await contracts.realEstate.totalSupply()).toNumber();
+      const ids = Array.from({ length: supply }, (_, index) => index + 1);
+      const loadedProperties = [];
+
+      for (let start = 0; start < ids.length; start += FETCH_BATCH_SIZE) {
+        const batch = ids.slice(start, start + FETCH_BATCH_SIZE);
+        loadedProperties.push(
+          ...(await Promise.all(batch.map((id) => loadProperty(contracts, id))))
+        );
+      }
+
+      return loadedProperties;
+    },
+    [loadProperty]
+  );
+
   const loadProperties = useCallback(
-    async (contract) => {
-      setProperties(await fetchProperties(contract));
+    async (contracts) => {
+      setProperties(await fetchProperties(contracts));
     },
     [fetchProperties]
   );
@@ -124,7 +136,7 @@ function App() {
     const contracts = await getReadOnlyContracts();
     if (!contracts) return;
     try {
-      const readOnlyProperties = await fetchProperties(contracts.realEstate);
+      const readOnlyProperties = await fetchProperties(contracts);
       setReadOnly({ ...contracts, properties: readOnlyProperties });
     } catch (error) {
       console.warn("Không thể tải danh sách chỉ đọc:", error.message);
@@ -204,7 +216,11 @@ function App() {
           ? new ethers.Contract(networkConfig.rental.address, rentalAbi, web3Signer)
           : null;
 
-        await loadProperties(realEstateContract);
+        await loadProperties({
+          realEstate: realEstateContract,
+          escrow: escrowContract,
+          rental: rentalContract,
+        });
 
         setAccount(nextAccount);
         setEscrow(escrowContract);
@@ -283,11 +299,11 @@ function App() {
   const refreshProperties = useCallback(async () => {
     setWithdrawRefreshKey((key) => key + 1);
     if (realEstate) {
-      await loadProperties(realEstate);
+      await loadProperties({ realEstate, escrow, rental });
     } else if (readOnly.realEstate) {
       await loadReadOnly();
     }
-  }, [realEstate, readOnly.realEstate, loadProperties, loadReadOnly]);
+  }, [realEstate, escrow, rental, readOnly.realEstate, loadProperties, loadReadOnly]);
 
   return (
     <div className="app">
@@ -339,7 +355,12 @@ function App() {
               Explore unique properties represented as NFTs and discover a
               simpler way to invest in real estate.
             </p>
-            <Search value={searchTerm} onChange={setSearchTerm} />
+            <Search
+              value={searchTerm}
+              onChange={setSearchTerm}
+              filters={filters}
+              onFiltersChange={setFilters}
+            />
           </div>
         </section>
 

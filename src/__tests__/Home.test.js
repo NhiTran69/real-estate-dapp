@@ -69,6 +69,8 @@ const createEscrow = (overrides = {}) => {
     sellerApproved: false,
     saleCompleted: false,
     cancellationReason: 0,
+    escrowDeadline: 0,
+    chainNow: 1_000_000,
     ...overrides,
   };
 
@@ -89,9 +91,11 @@ const createEscrow = (overrides = {}) => {
     completedSeller: jest.fn(async () => (state.saleCompleted ? SELLER : ZERO)),
     cancellationReason: jest.fn(async () => state.cancellationReason),
     approval: jest.fn(async () => state.sellerApproved),
+    escrowDeadline: jest.fn(async () => ethers.BigNumber.from(state.escrowDeadline)),
     provider: {
       getBalance: jest.fn().mockResolvedValue(eth("1000")),
       getFeeData: jest.fn().mockResolvedValue({ gasPrice: ethers.BigNumber.from(1) }),
+      getBlock: jest.fn(async () => ({ timestamp: state.chainNow })),
     },
     estimateGas: {
       depositEarnest: jest.fn().mockResolvedValue(ethers.BigNumber.from(100000)),
@@ -116,6 +120,11 @@ const createEscrow = (overrides = {}) => {
       return okTx();
     }),
     cancelSale: jest.fn(),
+    cancelExpiredSale: jest.fn(async () => {
+      state.listed = false;
+      state.cancellationReason = 4;
+      return okTx();
+    }),
   };
   return escrow;
 };
@@ -217,6 +226,50 @@ describe("Home escrow flow", () => {
     view = await renderHome({ escrow, account: SELLER });
 
     expect(findButton(view.container, "Approve as seller")).toBeUndefined();
+  });
+
+  it("hiển thị badge vai trò, stepper và bảng bóc tách chi phí", async () => {
+    const escrow = createEscrow({ buyer: BUYER, buyerDeposit: eth("10") });
+    view = await renderHome({ escrow, account: BUYER });
+
+    expect(view.container.querySelector(".role-badge").textContent).toBe("Buyer");
+    const steps = view.container.querySelectorAll(".escrow-stepper__step");
+    expect(steps).toHaveLength(5);
+    expect(steps[1].className).toContain("--done");
+    expect(steps[2].className).toContain("--current");
+    const breakdown = view.container.querySelector(".cost-breakdown").textContent;
+    expect(breakdown).toContain("Còn phải thanh toán");
+    expect(breakdown).toContain("10.0 ETH");
+  });
+
+  it("không hiển thị nút Hủy quá hạn khi chưa tới hạn", async () => {
+    const escrow = createEscrow({
+      buyer: BUYER,
+      buyerDeposit: eth("10"),
+      escrowDeadline: 2_000_000,
+    });
+    view = await renderHome({ escrow, account: BUYER });
+
+    expect(view.container.textContent).toContain("Hạn ký quỹ");
+    expect(findButton(view.container, "Hủy quá hạn")).toBeUndefined();
+  });
+
+  it("buyer hủy giao dịch quá hạn kể cả khi seller đã approve", async () => {
+    jest.spyOn(window, "confirm").mockReturnValue(true);
+    const escrow = createEscrow({
+      buyer: BUYER,
+      buyerDeposit: eth("10"),
+      sellerApproved: true,
+      inspectionPassed: true,
+      escrowDeadline: 500_000,
+    });
+    view = await renderHome({ escrow, account: BUYER });
+
+    expect(view.container.textContent).toContain("đã quá hạn");
+    await click(findButton(view.container, "Hủy quá hạn"));
+
+    expect(escrow.cancelExpiredSale).toHaveBeenCalledWith(1);
+    expect(view.container.textContent).toContain("Đã hủy giao dịch quá hạn");
   });
 
   it("inspector đánh dấu inspection đạt", async () => {

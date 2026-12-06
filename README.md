@@ -9,17 +9,50 @@
 | Nhóm | Tính năng |
 |------|-----------|
 | Ví | Kết nối MetaMask, báo lỗi khi chưa cài ví / từ chối kết nối / sai mạng; xem danh sách ở chế độ chỉ đọc khi chưa kết nối ví |
-| Mua bán (Escrow) | Đặt cọc nhiều lần hoặc mua đủ giá, seller approve, inspector kiểm định và finalize, hủy giao dịch, rút tiền (pull payment) |
+| Mua bán (Escrow) | Đặt cọc nhiều lần hoặc mua đủ giá, seller approve, inspector kiểm định và finalize, hủy giao dịch, rút tiền (pull payment); hạn ký quỹ 7 ngày và **Hủy quá hạn** khi một bên trì hoãn |
 | Cho thuê (Rental) | Đăng tin cho thuê bằng ETH, thuê (cọc + tháng đầu), trả tiền thuê theo kỳ 30 ngày, kết thúc hợp đồng và hoàn cọc, thu cọc khi người thuê trễ hạn quá 7 ngày |
 | Đăng tin | Trang **Sell** và **Rent**: upload ảnh + metadata lên IPFS, mint NFT, niêm yết on-chain; có thể "Tiếp tục" khi một bước thất bại mà không upload/mint lặp |
 | Tài liệu | Upload tài liệu (PDF, ảnh...) lên IPFS và ghi CID on-chain; xem file và metadata qua gateway IPFS |
-| Khác | Tìm kiếm theo tên/địa chỉ/thành phố, form liên hệ môi giới, điều hướng bằng bàn phím |
+| Danh sách | Badge trạng thái on-chain trên từng thẻ (Đang mở bán / Đang ký quỹ / Đã bán / Đang cho thuê / Đang thuê); tìm kiếm theo tên/địa chỉ/thành phố; lọc theo loại (Mua/Thuê), trạng thái và sắp xếp theo giá; tải metadata song song theo đợt |
+| Chi tiết | Badge vai trò của ví (Seller/Buyer/Inspector/Landlord/Tenant), stepper 5 bước của giao dịch, bảng bóc tách chi phí, lịch sử sự kiện on-chain (audit trail) |
+| Khác | Form liên hệ môi giới, điều hướng bằng bàn phím |
 
 ## Công nghệ
 
 - **Smart contract:** Solidity 0.8.17, Hardhat 2, OpenZeppelin ERC-721
 - **Frontend:** React 18 (Create React App), ethers.js v5
 - **Backend IPFS:** Express (`server/index.js`) làm proxy tới Pinata, giữ API key ở phía server
+
+## Kiến trúc
+
+```
+ Trình duyệt (React + ethers.js)
+   │  App.js ── tải danh sách: tokenURI + metadata IPFS + trạng thái Escrow/Rental
+   │  Home.js ── stepper, chi phí, vai trò, lịch sử event (queryFilter theo tokenId)
+   │
+   ├── MetaMask (ký giao dịch) ─────┐
+   ├── RPC chỉ đọc (khi chưa có ví) ┤
+   │                                ▼
+   │                Hardhat node (chainId 31337)
+   │                 ├─ RealEstate (ERC-721 + tài liệu on-chain)
+   │                 ├─ Escrow     (giữ NFT + tiền cọc, hạn ký quỹ, pull payment)
+   │                 └─ Rental     (giữ NFT khi cho thuê, tiền thuê theo kỳ)
+   │
+   └── /api/ipfs/* ──► server/index.js (Express) ──► Pinata (IPFS)
+```
+
+- NFT được chuyển vào Escrow hoặc Rental trong suốt thời gian niêm yết, nên không thể vừa bán vừa cho thuê.
+- Mọi khoản tiền trả về người dùng đều qua `pendingWithdrawals` + `withdraw()` (pull payment).
+- Mỗi thay đổi trạng thái phát event; giao diện đọc lại các event này để dựng lịch sử minh bạch của từng bất động sản.
+
+## Bài học khảo sát áp dụng vào dự án
+
+| Nền tảng khảo sát | Điểm học được | Áp dụng trong dự án |
+|---|---|---|
+| **Propy** (Smart Escrow) | Ký quỹ on-chain có thời hạn, các bên theo dõi tiến trình giao dịch | `Escrow.sol`: `DEFAULT_ESCROW_DURATION` (7 ngày), `escrowDeadline`, `cancelExpiredSale` + event `SaleCancelled`; stepper 5 bước và nút **Hủy quá hạn** trong `Home.js` |
+| **Fabrica** | Bất động sản là NFT, giấy tờ pháp lý gắn với token, lịch sử minh bạch | `RealEstate.sol` lưu tài liệu IPFS on-chain; timeline lịch sử từ event `Transfer`, `DocumentAdded`, Escrow, Rental (`PropertyHistory.js`) |
+| **Lofty.ai** | Cho thuê và thu tiền thuê on-chain, minh bạch dòng tiền | `Rental.sol`: tiền thuê theo kỳ 30 ngày, tiền cọc, thu cọc khi trễ hạn; badge Landlord/Tenant |
+| **Zillow / Redfin** | Trạng thái giao dịch hiện ngay trên danh sách, bộ lọc và sắp xếp, bóc tách chi phí | Badge trạng thái trên `Card.js`; bộ lọc Loại/Trạng thái/Sắp xếp trong `Search.js` (`utils/propertyFilters.js`); bảng **Bóc tách chi phí** trong `Home.js` |
 
 ## Cấu trúc thư mục
 
@@ -35,10 +68,12 @@ scripts/
   export-accounts.js    Sinh docs/test-accounts.md
   test-finalize.js      Kịch bản e2e mua bán
   test-rental.js        Kịch bản e2e cho thuê
+  advance-time.js       Tua thời gian node local (demo quá hạn)
 server/index.js         API /api/ipfs/* (status, pin-file, pin-json)
 src/
   App.js                Kết nối ví, điều hướng Buy / Rent / Sell
-  components/           Home, SellPage, RentPage, RentalPanel, WithdrawPanel, ...
+  components/           Home, Card, Search, EscrowStepper, PropertyHistory, RentalPanel, ...
+  utils/                listingStatus, propertyFilters, propertyHistory, ipfs, ...
   abis/, config.json    Sinh bởi scripts/deploy.js
   __tests__/            Test React (Jest)
 test/                   Test smart contract (Hardhat + Chai)
@@ -98,6 +133,17 @@ Mở http://localhost:3000. Lệnh deploy tạo sẵn:
 | 5 | Seller (#0) | Bấm **Rút tiền** trên banner để nhận tiền bán về ví |
 
 Trước bước 4, buyer / seller / inspector đều có thể hủy giao dịch. Tiền cọc khi đó được ghi nhận để buyer bấm **Rút tiền**.
+
+Trong suốt luồng, popup chi tiết hiển thị badge vai trò của ví đang kết nối, stepper `Niêm yết → Đặt cọc → Kiểm định → Seller duyệt → Hoàn tất`, bảng bóc tách chi phí và lịch sử on-chain. Ngoài danh sách, badge trên thẻ chuyển từ **Đang mở bán** → **Đang ký quỹ** → **Đã bán**.
+
+### Hủy giao dịch quá hạn ký quỹ
+
+| Bước | Tài khoản | Thao tác |
+|------|-----------|----------|
+| 1 | Buyer (#1) | Đặt cọc một bất động sản → popup hiện **Hạn ký quỹ** (7 ngày sau lần cọc đầu) |
+| 2 | Seller (#0) | (Tùy chọn) **Approve as seller** — bình thường lúc này buyer không còn hủy được |
+| 3 | — | `npx hardhat run scripts/advance-time.js --network localhost` (tua 8 ngày) |
+| 4 | Buyer (#1) hoặc Seller (#0) | Mở lại bất động sản, bấm **Hủy quá hạn** → NFT về seller, buyer bấm **Rút tiền** để nhận lại cọc |
 
 ### Cho thuê (Rental)
 
@@ -165,4 +211,7 @@ npx hardhat run scripts/test-rental.js     # e2e cho thuê (có tua thời gian)
 - Chỉ chạy trên Hardhat local; contract chưa được audit.
 - Cho thuê: hết hạn thì hoàn đủ tiền cọc (chủ nhà không trừ tiền hư hỏng), người thuê không chấm dứt hợp đồng sớm được.
 - Mua bán: inspector chỉ có nút "đạt"; kiểm định không đạt thì hủy giao dịch.
+- Hạn ký quỹ cố định 7 ngày cho mọi giao dịch, không gia hạn được; quá hạn mà chưa ai hủy thì inspector vẫn finalize được.
+- Sắp xếp theo giá so sánh con số thô: khi lọc "Tất cả", giá bán (ETH) và giá thuê/tháng (ETH hoặc USD) được xếp chung.
+- Lịch sử on-chain đọc event từ block 0 của node local; trên mạng thật cần indexer (ví dụ The Graph).
 - Form liên hệ không gửi email thật nếu chưa cấu hình endpoint: lưu trên trình duyệt và mở ứng dụng email.

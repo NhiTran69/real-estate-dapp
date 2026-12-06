@@ -116,6 +116,28 @@ describe("App read-only mode", () => {
     expect(cards[0].textContent).toContain("123 Main Street");
   });
 
+  it("hiển thị badge trạng thái on-chain trên từng card", async () => {
+    getReadOnlyContracts.mockResolvedValue({
+      realEstate: {
+        totalSupply: jest.fn().mockResolvedValue(ethers.BigNumber.from(2)),
+        tokenURI: jest.fn(async (id) => `/metadata/${id}.json`),
+      },
+      escrow: {
+        isListed: jest.fn(async (id) => id === 1),
+        buyer: jest.fn(async () => ethers.constants.AddressZero),
+        saleCompleted: jest.fn(async (id) => id === 2),
+      },
+      rental: null,
+    });
+
+    view = await render();
+
+    const badges = Array.from(
+      view.container.querySelectorAll(".status-badge")
+    ).map((badge) => badge.textContent);
+    expect(badges).toEqual(["Đang mở bán", "Đã bán"]);
+  });
+
   it("không có RPC chỉ đọc: hiển thị danh sách rỗng, không lỗi", async () => {
     getReadOnlyContracts.mockResolvedValue(null);
 

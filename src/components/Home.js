@@ -6,6 +6,8 @@ import DocumentList from "./DocumentList";
 import ContactAgentForm from "./ContactAgentForm";
 import RentalPanel, { loadRentalInfo } from "./RentalPanel";
 import IPFSImage from "./IPFSImage";
+import EscrowStepper from "./EscrowStepper";
+import PropertyHistory from "./PropertyHistory";
 import { getIPFSUrl } from "../utils/ipfs";
 import useIPFSStatus from "../utils/useIPFSStatus";
 import { formatPropertyPrice, isRentProperty } from "../utils/propertyPrice";
@@ -35,6 +37,8 @@ function Home({
   const [currentOwner, setCurrentOwner] = useState("");
   // Trạng thái cho thuê on-chain (null nếu token không được niêm yết cho thuê).
   const [rentalInfo, setRentalInfo] = useState(null);
+  // Tăng sau mỗi lần đọc lại dữ liệu on-chain để timeline lịch sử tải lại.
+  const [historyKey, setHistoryKey] = useState(0);
 
   const reloadRentalInfo = useCallback(async () => {
     if (!rental || !selectedProperty) {
@@ -43,6 +47,7 @@ function Home({
     }
     try {
       setRentalInfo(await loadRentalInfo(rental, selectedProperty.id));
+      setHistoryKey((key) => key + 1);
     } catch (error) {
       console.error("Không thể đọc trạng thái cho thuê:", error);
       setRentalInfo(null);
@@ -112,6 +117,8 @@ function Home({
       completedBuyer,
       completedSeller,
       cancellationReason,
+      escrowDeadline,
+      latestBlock,
     ] = await Promise.all([
       escrow.isListed(tokenId),
       escrow.purchasePrice(tokenId),
@@ -126,6 +133,8 @@ function Home({
       escrow.completedBuyer(tokenId),
       escrow.completedSeller(tokenId),
       escrow.cancellationReason(tokenId),
+      escrow.escrowDeadline(tokenId),
+      escrow.provider?.getBlock ? escrow.provider.getBlock("latest") : null,
     ]);
     const sellerApproved = await escrow.approval(tokenId, sellerOf);
 
@@ -147,6 +156,10 @@ function Home({
       completedBuyer,
       completedSeller,
       cancellationReason: Number(cancellationReason),
+      escrowDeadline: Number(escrowDeadline),
+      // Dùng thời gian của block mới nhất (khớp với contract, kể cả khi tua
+      // thời gian trên Hardhat); không có provider thì dùng giờ máy.
+      chainNow: latestBlock?.timestamp ?? Math.floor(Date.now() / 1000),
     };
   }, [escrow, selectedProperty]);
 
@@ -159,6 +172,7 @@ function Home({
     try {
       const data = await readEscrowData();
       setEscrowData(data);
+      setHistoryKey((key) => key + 1);
     } catch (error) {
       console.error("Error loading escrow data:", error);
       showStatus(
@@ -320,6 +334,7 @@ function Home({
       }
 
       await fetchDocuments(selectedProperty.id);
+      setHistoryKey((key) => key + 1);
       setUploadStatus(`Đã lưu tài liệu "${payload.name}" on-chain thành công.`);
       return true;
     } catch (error) {
@@ -662,6 +677,39 @@ function Home({
     }
   };
 
+  const handleCancelExpired = async () => {
+    if (
+      !window.confirm(
+        "Giao dịch đã quá hạn ký quỹ. Hủy để hoàn toàn bộ tiền cọc cho buyer và trả NFT về seller?"
+      )
+    ) {
+      return;
+    }
+    const refundAmount = escrowData.buyerDepositFormatted;
+    try {
+      setBusy(true);
+      showStatus("Đang hủy giao dịch quá hạn...");
+      const transaction = await escrow.cancelExpiredSale(selectedProperty.id);
+      await waitForSuccessfulTransaction(transaction);
+      await verifyCancelledState();
+      await loadEscrowData();
+      if (onRefreshProperties) {
+        await onRefreshProperties();
+      }
+      showStatus(
+        `Đã hủy giao dịch quá hạn. ${refundAmount} ETH tiền cọc đã được ghi nhận để buyer rút lại (nút "Rút tiền").`,
+        "success"
+      );
+    } catch (error) {
+      showStatus(
+        describeTransactionError(error, "Không thể hủy giao dịch quá hạn."),
+        "error"
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const hasBuyer =
     Boolean(escrowData?.buyer) &&
     escrowData.buyer.toLowerCase() !== ZERO_ADDRESS;
@@ -708,6 +756,29 @@ function Home({
   const displayPrice = isListed
     ? `${escrowData.purchasePrice} ETH`
     : formatPropertyPrice(selectedProperty);
+
+  const isExpired =
+    isListed &&
+    escrowData.escrowDeadline > 0 &&
+    escrowData.chainNow > escrowData.escrowDeadline;
+  const canCancelExpired = isExpired && (isCurrentBuyer || isCurrentSeller);
+  const remainingWei = escrowData
+    ? escrowData.purchasePriceWei.gt(escrowData.buyerDeposit)
+      ? escrowData.purchasePriceWei.sub(escrowData.buyerDeposit)
+      : ethers.constants.Zero
+    : null;
+
+  const isRentalTenant =
+    Boolean(rentalInfo) &&
+    Boolean(account) &&
+    rentalInfo.tenant.toLowerCase() === account.toLowerCase();
+  const walletRoles = [
+    isCurrentSeller && "Seller",
+    isCurrentBuyer && "Buyer",
+    isCurrentInspector && (isListed || escrowData?.saleCompleted) && "Inspector",
+    isRentalLandlord && "Landlord",
+    isRentalTenant && "Tenant",
+  ].filter(Boolean);
 
   const canBuyerCancel =
     isListed &&
@@ -776,6 +847,19 @@ function Home({
 
             <div className="home__overview">
               <h1>{selectedProperty.name}</h1>
+              {walletRoles.length > 0 && (
+                <p className="role-badges">
+                  Vai trò của bạn:{" "}
+                  {walletRoles.map((role) => (
+                    <span
+                      key={role}
+                      className={`role-badge role-badge--${role.toLowerCase()}`}
+                    >
+                      {role}
+                    </span>
+                  ))}
+                </p>
+              )}
               <h2>
                 {escrowData ? displayPrice : "Đang tải giá..."}
               </h2>
@@ -796,6 +880,8 @@ function Home({
                       ? "Buyer đã hủy giao dịch property này."
                       : escrowData.cancellationReason === 3
                         ? "Inspector đã hủy giao dịch property này."
+                        : escrowData.cancellationReason === 4
+                          ? "Giao dịch đã bị hủy do quá hạn ký quỹ."
                         : escrowData.saleCompleted
                           ? "Giao dịch đã hoàn tất."
                           : isRentProperty(selectedProperty)
@@ -819,33 +905,42 @@ function Home({
                 </p>
               )}
 
+              {(isListed || escrowData?.saleCompleted) && (
+                <EscrowStepper escrowData={escrowData} />
+              )}
+
               {isListed && (
                 <div className="escrow-summary">
-                  <p>
-                    Giá bán: <strong>{escrowData.purchasePrice} ETH</strong>
-                  </p>
-                  <p>
-                    Cọc tối thiểu: <strong>{escrowData.escrowAmount} ETH</strong>
-                  </p>
-                  <p>
-                    Đã cọc: <strong>{escrowData.buyerDepositFormatted} ETH</strong>
-                    {hasRemainingBalance &&
-                      ` / còn ${ethers.utils.formatEther(
-                        escrowData.purchasePriceWei.sub(
-                          escrowData.buyerDeposit
-                        )
-                      )} ETH`}
-                  </p>
-                  <p>
-                    Seller approve:{" "}
-                    <strong>{escrowData.sellerApproved ? "Có" : "Chưa"}</strong>
-                  </p>
-                  <p>
-                    Inspection:{" "}
-                    <strong>
-                      {escrowData.inspectionPassed ? "Đã đạt" : "Chưa đạt"}
-                    </strong>
-                  </p>
+                  <table className="cost-breakdown">
+                    <caption>Bóc tách chi phí</caption>
+                    <tbody>
+                      <tr>
+                        <th scope="row">Giá bán</th>
+                        <td>{escrowData.purchasePrice} ETH</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Cọc tối thiểu</th>
+                        <td>{escrowData.escrowAmount} ETH</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Đã cọc</th>
+                        <td>{escrowData.buyerDepositFormatted} ETH</td>
+                      </tr>
+                      <tr className="cost-breakdown__total">
+                        <th scope="row">Còn phải thanh toán</th>
+                        <td>{ethers.utils.formatEther(remainingWei)} ETH</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                  {escrowData.escrowDeadline > 0 && (
+                    <p className={isExpired ? "escrow-deadline escrow-deadline--expired" : "escrow-deadline"}>
+                      Hạn ký quỹ:{" "}
+                      <strong>
+                        {new Date(escrowData.escrowDeadline * 1000).toLocaleString("vi-VN")}
+                      </strong>
+                      {isExpired && " (đã quá hạn)"}
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -899,6 +994,14 @@ function Home({
                   </>
                 )}
               </div>
+
+              <PropertyHistory
+                realEstate={realEstate}
+                escrow={escrow}
+                rental={rental}
+                tokenId={selectedProperty.id}
+                refreshKey={historyKey}
+              />
 
               <div className="home__actions">
                 {isListed && !account && (
@@ -1047,6 +1150,17 @@ function Home({
                       khi buyer thanh toán phần còn lại.
                     </p>
                   )}
+
+                {canCancelExpired && (
+                  <button
+                    className="home__buy home__buy--danger"
+                    type="button"
+                    onClick={handleCancelExpired}
+                    disabled={busy}
+                  >
+                    Hủy quá hạn
+                  </button>
+                )}
 
                 {canSellerCancel && (
                   <button

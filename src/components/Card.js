@@ -1,5 +1,6 @@
 import IPFSImage from "./IPFSImage";
 import { formatPropertyPrice, isRentProperty } from "../utils/propertyPrice";
+import { LISTING_STATUS_LABELS } from "../utils/listingStatus";
 
 function Card({ property, onSelect }) {
   const handleKeyDown = (event) => {
@@ -19,6 +20,13 @@ function Card({ property, onSelect }) {
       onKeyDown={handleKeyDown}
     >
       <div className="card__image">
+        {property.listingStatus && (
+          <span
+            className={`status-badge status-badge--${property.listingStatus}`}
+          >
+            {LISTING_STATUS_LABELS[property.listingStatus]}
+          </span>
+        )}
         <IPFSImage
           src={property.image}
           alt={property.name}
