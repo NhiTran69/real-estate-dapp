@@ -1,4 +1,5 @@
 import IPFSImage from "./IPFSImage";
+import { formatPropertyPrice, isRentProperty } from "../utils/propertyPrice";
 
 function Card({ property, onSelect }) {
   return (
@@ -14,7 +15,12 @@ function Card({ property, onSelect }) {
       </div>
 
       <div className="card__info">
-        <h4>{property.price} </h4>
+        <h4>
+          {formatPropertyPrice(property)}
+          {isRentProperty(property) && (
+            <span className="card__badge"> · Cho thuê</span>
+          )}
+        </h4>
 
         <p>
           <strong>{property.bedrooms}</strong> bds |{" "}

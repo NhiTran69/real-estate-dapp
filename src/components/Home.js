@@ -6,6 +6,7 @@ import DocumentList from "./DocumentList";
 import ContactAgentForm from "./ContactAgentForm";
 import IPFSImage from "./IPFSImage";
 import { isIPFSConfigured, fetchIPFSStatus, getIPFSUrl } from "../utils/ipfs";
+import { formatPropertyPrice, isRentProperty } from "../utils/propertyPrice";
 
 const ZERO_ADDRESS = ethers.constants.AddressZero.toLowerCase();
 
@@ -671,8 +672,8 @@ function Home({
     escrowData &&
     escrowData.escrowAmountWei.gt(escrowData.buyerDeposit);
   const displayPrice = isListed
-    ? escrowData.purchasePrice
-    : selectedProperty?.price;
+    ? `${escrowData.purchasePrice} ETH`
+    : formatPropertyPrice(selectedProperty);
 
   const canBuyerCancel =
     isListed &&
@@ -742,9 +743,7 @@ function Home({
             <div className="home__overview">
               <h1>{selectedProperty.name}</h1>
               <h2>
-                {escrowData
-                  ? `${displayPrice} ETH`
-                  : "Đang tải giá..."}
+                {escrowData ? displayPrice : "Đang tải giá..."}
               </h2>
               <p>{selectedProperty.address}</p>
               <p>{selectedProperty.description}</p>
@@ -765,7 +764,9 @@ function Home({
                         ? "Inspector đã hủy giao dịch property này."
                         : escrowData.saleCompleted
                           ? "Giao dịch đã hoàn tất."
-                          : "Property này không còn được rao bán."}
+                          : isRentProperty(selectedProperty)
+                            ? "Tin cho thuê: giá thuê tính bằng USD, không thanh toán qua Escrow. Hãy liên hệ agent."
+                            : "Property này không còn được rao bán."}
                 </p>
               )}
 
@@ -968,7 +969,8 @@ function Home({
                   hasBuyer &&
                   isCurrentInspector &&
                   escrowData.inspectionPassed &&
-                  escrowData.sellerApproved && (
+                  escrowData.sellerApproved &&
+                  escrowData.paymentCompleted && (
                     <button
                       className="home__buy"
                       type="button"
@@ -977,6 +979,18 @@ function Home({
                     >
                       Finalize sale
                     </button>
+                  )}
+
+                {isListed &&
+                  hasBuyer &&
+                  isCurrentInspector &&
+                  escrowData.inspectionPassed &&
+                  escrowData.sellerApproved &&
+                  !escrowData.paymentCompleted && (
+                    <p className="home__hint">
+                      Buyer chưa thanh toán đủ giá bán. Chỉ có thể finalize sau
+                      khi buyer thanh toán phần còn lại.
+                    </p>
                   )}
 
                 {canSellerCancel && (
