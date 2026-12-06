@@ -6,6 +6,11 @@ dotenv.config();
 
 const DEFAULT_MAX_FILE_SIZE_MB = 50;
 const MULTIPART_OVERHEAD_BYTES = 1024 * 1024; // 1 MB for multipart headers/boundaries
+// Origin được phép gọi API từ trình duyệt (dev server của CRA).
+const DEFAULT_ALLOWED_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000";
+// Số request upload (pin-file + pin-json) tối đa mỗi IP trong một cửa sổ thời gian.
+const DEFAULT_RATE_LIMIT_MAX = 30;
+const DEFAULT_RATE_LIMIT_WINDOW_MS = 60 * 1000;
 
 const isValidCid = (cid) =>
   typeof cid === "string" &&
@@ -27,7 +32,22 @@ const getServerConfig = (env = process.env) => {
 
   const maxFileSizeMb = Number(env.IPFS_MAX_FILE_SIZE_MB) || DEFAULT_MAX_FILE_SIZE_MB;
 
+  const allowedOrigins = (env.IPFS_ALLOWED_ORIGINS || DEFAULT_ALLOWED_ORIGINS)
+    .split(",")
+    .map((origin) => origin.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+
+  const rateLimitMax = Number(env.IPFS_RATE_LIMIT_MAX);
+  const rateLimitWindowMs = Number(env.IPFS_RATE_LIMIT_WINDOW_MS);
+
   return {
+    allowedOrigins,
+    rateLimitMax:
+      Number.isFinite(rateLimitMax) && rateLimitMax >= 0
+        ? rateLimitMax
+        : DEFAULT_RATE_LIMIT_MAX,
+    rateLimitWindowMs:
+      rateLimitWindowMs > 0 ? rateLimitWindowMs : DEFAULT_RATE_LIMIT_WINDOW_MS,
     configured: authMethod !== "none",
     authMethod,
     pinataJwt,
@@ -114,16 +134,64 @@ const readRawBody = (req, maxBytes) =>
 
 function createApp({ env = process.env, fetchImpl = fetch } = {}) {
   const app = express();
+  const startupConfig = getServerConfig(env);
+  const uploadCounters = new Map(); // ip -> { count, resetAt }
 
+  // CORS: chỉ cho phép origin trong IPFS_ALLOWED_ORIGINS ("*" = mọi origin).
+  // Request không có header Origin (curl, proxy của CRA) không bị ảnh hưởng.
   app.use((req, res, next) => {
-    res.setHeader("Access-Control-Allow-Origin", "*");
-    res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    const origin = (req.headers.origin || "").replace(/\/+$/, "");
+    const allowAll = startupConfig.allowedOrigins.includes("*");
+    const originAllowed =
+      !origin || allowAll || startupConfig.allowedOrigins.includes(origin);
+
+    if (origin && originAllowed) {
+      res.setHeader("Access-Control-Allow-Origin", allowAll ? "*" : origin);
+      res.setHeader("Vary", "Origin");
+      res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    }
+
+    if (!originAllowed && req.method !== "GET") {
+      return res.status(403).json({
+        error: `Origin ${origin} không được phép gọi IPFS server. Thêm vào IPFS_ALLOWED_ORIGINS nếu cần.`,
+      });
+    }
     if (req.method === "OPTIONS") {
       return res.sendStatus(204);
     }
     return next();
   });
+
+  // Giới hạn tần suất upload theo IP để tránh lạm dụng quota Pinata.
+  // IPFS_RATE_LIMIT_MAX=0 để tắt.
+  const uploadRateLimit = (req, res, next) => {
+    const { rateLimitMax, rateLimitWindowMs } = startupConfig;
+    if (!rateLimitMax) return next();
+
+    // Không tin X-Forwarded-For (client tự đặt được để né giới hạn).
+    const ip = req.socket?.remoteAddress || "unknown";
+    const now = Date.now();
+    let entry = uploadCounters.get(ip);
+    if (!entry || entry.resetAt <= now) {
+      entry = { count: 0, resetAt: now + rateLimitWindowMs };
+      uploadCounters.set(ip, entry);
+    }
+    entry.count += 1;
+
+    if (entry.count > rateLimitMax) {
+      res.setHeader(
+        "Retry-After",
+        String(Math.ceil((entry.resetAt - now) / 1000))
+      );
+      return res.status(429).json({
+        error: "Quá nhiều yêu cầu upload. Vui lòng thử lại sau ít phút.",
+      });
+    }
+    return next();
+  };
+  app.use("/api/ipfs/pin-file", uploadRateLimit);
+  app.use("/api/ipfs/pin-json", uploadRateLimit);
 
   app.get("/api/ipfs/status", (req, res) => {
     const config = getServerConfig(env);

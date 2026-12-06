@@ -59,9 +59,13 @@ const invokeApp = (app, method, url, body = null, headers = {}) =>
         if (chunk) chunks.push(Buffer.from(chunk));
         const raw = Buffer.concat(chunks).toString("utf8");
         try {
-          resolve({ status: this.statusCode, body: JSON.parse(raw || "{}") });
+          resolve({
+            status: this.statusCode,
+            body: JSON.parse(raw || "{}"),
+            headers: resHeaders,
+          });
         } catch {
-          resolve({ status: this.statusCode, body: raw });
+          resolve({ status: this.statusCode, body: raw, headers: resHeaders });
         }
       },
     };
@@ -128,5 +132,85 @@ describe("IPFS Proxy Server", () => {
     );
     expect(res.status).toBe(503);
     expect(res.body.error).toContain("Chưa cấu hình Pinata");
+  });
+
+  const pinJson = (app, headers = {}) => {
+    const body = JSON.stringify({ name: "Test Property" });
+    return invokeApp(app, "POST", "/api/ipfs/pin-json", body, {
+      "Content-Type": "application/json",
+      "Content-Length": String(Buffer.byteLength(body)),
+      ...headers,
+    });
+  };
+
+  const pinataOk = () =>
+    jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ IpfsHash: VALID_CID }),
+    });
+
+  it("CORS: trả đúng origin được phép thay vì *", async () => {
+    const app = createApp({ env: { PINATA_JWT: "jwt" }, fetchImpl: pinataOk() });
+
+    const res = await invokeApp(app, "GET", "/api/ipfs/status", null, {
+      Origin: "http://localhost:3000",
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers["access-control-allow-origin"]).toBe(
+      "http://localhost:3000"
+    );
+  });
+
+  it("CORS: chặn upload từ origin lạ và không gọi Pinata", async () => {
+    const fetchMock = pinataOk();
+    const app = createApp({ env: { PINATA_JWT: "jwt" }, fetchImpl: fetchMock });
+
+    const res = await pinJson(app, { Origin: "https://evil.example" });
+    expect(res.status).toBe(403);
+    expect(res.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("CORS: IPFS_ALLOWED_ORIGINS cho phép thêm origin", async () => {
+    const app = createApp({
+      env: {
+        PINATA_JWT: "jwt",
+        IPFS_ALLOWED_ORIGINS: "https://app.example.com",
+      },
+      fetchImpl: pinataOk(),
+    });
+
+    const res = await pinJson(app, { Origin: "https://app.example.com" });
+    expect(res.status).toBe(200);
+    expect(res.headers["access-control-allow-origin"]).toBe(
+      "https://app.example.com"
+    );
+  });
+
+  it("rate limit: trả 429 khi vượt số lần upload cho phép", async () => {
+    const fetchMock = pinataOk();
+    const app = createApp({
+      env: { PINATA_JWT: "jwt", IPFS_RATE_LIMIT_MAX: "2" },
+      fetchImpl: fetchMock,
+    });
+
+    expect((await pinJson(app)).status).toBe(200);
+    expect((await pinJson(app)).status).toBe(200);
+    const limited = await pinJson(app);
+    expect(limited.status).toBe(429);
+    expect(limited.headers["retry-after"]).toBeDefined();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("rate limit: IPFS_RATE_LIMIT_MAX=0 tắt giới hạn", async () => {
+    const app = createApp({
+      env: { PINATA_JWT: "jwt", IPFS_RATE_LIMIT_MAX: "0" },
+      fetchImpl: pinataOk(),
+    });
+
+    for (let i = 0; i < 5; i += 1) {
+      expect((await pinJson(app)).status).toBe(200);
+    }
   });
 });

@@ -4,7 +4,7 @@ function Search({ value, onChange }) {
       <input
         type="search"
         className="search-box__input"
-        placeholder="Enter an address, neighborhood, city, or ZIP code"
+        placeholder="Tìm theo tên, địa chỉ hoặc thành phố"
         value={value}
         onChange={(event) => onChange(event.target.value)}
         aria-label="Tìm kiếm bất động sản"

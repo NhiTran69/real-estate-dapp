@@ -70,7 +70,9 @@ const assertCid = (cid, label) => {
  * @returns {Promise<{configured: boolean, gateway?: string, maxFileSizeBytes?: number, unreachable?: boolean, error?: string}>}
  */
 export const fetchIPFSStatus = async ({ force = false } = {}) => {
-  if (cachedStatus && !force) {
+  // Chỉ dùng cache khi backend đã sẵn sàng. Trạng thái lỗi/chưa cấu hình
+  // luôn được kiểm tra lại, để không phải reload trang sau khi bật backend.
+  if (cachedStatus?.configured && !force) {
     return cachedStatus;
   }
   if (statusPromise && !force) {

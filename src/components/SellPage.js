@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { ethers } from "ethers";
 import {
   uploadFileToIPFS,
   uploadJSONToIPFS,
   isIPFSConfigured,
-  fetchIPFSStatus,
   getMaxFileSizeBytes,
 } from "../utils/ipfs";
+import useIPFSStatus from "../utils/useIPFSStatus";
 
 const INITIAL_FORM = {
   name: "",
@@ -34,29 +34,8 @@ function SellPage({ realEstate, escrow, account, onBack, onPropertyListed }) {
   const [prepared, setPrepared] = useState(null);
   const [mintedTokenId, setMintedTokenId] = useState(null);
   const [listed, setListed] = useState(false);
-  const [ipfsStatus, setIpfsStatus] = useState(() => ({
-    loading: !isIPFSConfigured(),
-    configured: isIPFSConfigured(),
-    unreachable: false,
-    error: "",
-  }));
+  const ipfsStatus = useIPFSStatus();
   const fileInputRef = useRef(null);
-
-  useEffect(() => {
-    let active = true;
-    fetchIPFSStatus().then((next) => {
-      if (!active) return;
-      setIpfsStatus({
-        loading: false,
-        configured: Boolean(next?.configured),
-        unreachable: Boolean(next?.unreachable),
-        error: next?.error || "",
-      });
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const updateField = (field, value) => {
     setForm((current) => ({ ...current, [field]: value }));

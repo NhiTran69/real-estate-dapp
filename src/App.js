@@ -36,8 +36,6 @@ function App() {
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedProperty, setSelectedProperty] = useState(null);
   const [account, setAccount] = useState("");
-  const [provider, setProvider] = useState(null);
-  const [signer, setSigner] = useState(null);
   const [escrow, setEscrow] = useState(null);
   const [realEstate, setRealEstate] = useState(null);
   const [properties, setProperties] = useState([]);
@@ -103,8 +101,6 @@ function App() {
 
   const clearWalletState = useCallback(() => {
     setAccount("");
-    setProvider(null);
-    setSigner(null);
     setEscrow(null);
     setRealEstate(null);
     setProperties([]);
@@ -170,8 +166,6 @@ function App() {
         await loadProperties(realEstateContract);
 
         setAccount(nextAccount);
-        setProvider(web3Provider);
-        setSigner(web3Signer);
         setEscrow(escrowContract);
         setRealEstate(realEstateContract);
         setSelectedProperty(null);

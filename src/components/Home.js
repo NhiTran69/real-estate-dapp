@@ -5,7 +5,8 @@ import DocumentForm from "./DocumentForm";
 import DocumentList from "./DocumentList";
 import ContactAgentForm from "./ContactAgentForm";
 import IPFSImage from "./IPFSImage";
-import { isIPFSConfigured, fetchIPFSStatus, getIPFSUrl } from "../utils/ipfs";
+import { getIPFSUrl } from "../utils/ipfs";
+import useIPFSStatus from "../utils/useIPFSStatus";
 import { formatPropertyPrice, isRentProperty } from "../utils/propertyPrice";
 
 const ZERO_ADDRESS = ethers.constants.AddressZero.toLowerCase();
@@ -30,19 +31,7 @@ function Home({
   const [busy, setBusy] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
   const [currentOwner, setCurrentOwner] = useState("");
-  const [ipfsReady, setIpfsReady] = useState(() => isIPFSConfigured());
-
-  useEffect(() => {
-    let active = true;
-    fetchIPFSStatus().then((status) => {
-      if (active) {
-        setIpfsReady(Boolean(status?.configured));
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const { configured: ipfsReady } = useIPFSStatus();
 
   const showStatus = (message, type = "info") => {
     setTransactionStatus(message);

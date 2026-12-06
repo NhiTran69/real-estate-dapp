@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { ethers } from "ethers";
 import {
   uploadFileToIPFS,
   uploadJSONToIPFS,
   isIPFSConfigured,
-  fetchIPFSStatus,
   getIPFSUrl,
+  getMaxFileSizeBytes,
 } from "../utils/ipfs";
+import useIPFSStatus from "../utils/useIPFSStatus";
 import DocumentList from "./DocumentList";
 import DocumentForm from "./DocumentForm";
 
@@ -26,21 +26,11 @@ function RentPage({ realEstate, account, onBack, onPropertyListed }) {
   const [uploadStatus, setUploadStatus] = useState("");
   const [statusType, setStatusType] = useState("info");
   const [minting, setMinting] = useState(false);
+  // tokenURI đã upload IPFS; giữ lại để thử mint lại mà không upload lặp.
+  const [preparedTokenUri, setPreparedTokenUri] = useState("");
   const [mintedTokenId, setMintedTokenId] = useState(null);
   const [ownerAddress, setOwnerAddress] = useState("");
-  const [ipfsReady, setIpfsReady] = useState(() => isIPFSConfigured());
-
-  useEffect(() => {
-    let active = true;
-    fetchIPFSStatus().then((status) => {
-      if (active) {
-        setIpfsReady(Boolean(status?.configured));
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const { configured: ipfsReady } = useIPFSStatus();
 
   const showStatus = (message, type = "info") => {
     setUploadStatus(message);
@@ -111,6 +101,21 @@ function RentPage({ realEstate, account, onBack, onPropertyListed }) {
   const handleInputChange = (key, value) => {
     setFormData({ ...formData, [key]: value });
     setUploadStatus("");
+    setPreparedTokenUri("");
+  };
+
+  const validateImage = (file) => {
+    if (!file) return "";
+    if (file.type && !file.type.startsWith("image/")) {
+      return "File đã chọn không phải hình ảnh hợp lệ.";
+    }
+    if (typeof file.size === "number" && file.size <= 0) {
+      return "File hình ảnh rỗng (0 byte).";
+    }
+    if (typeof file.size === "number" && file.size > getMaxFileSizeBytes()) {
+      return "Kích thước hình ảnh vượt quá giới hạn cho phép.";
+    }
+    return "";
   };
 
   const handleAddDocument = async (payload) => {
@@ -187,6 +192,11 @@ function RentPage({ realEstate, account, onBack, onPropertyListed }) {
       showStatus("Giá thuê phải lớn hơn 0.", "error");
       return;
     }
+    const imageError = validateImage(imageFile);
+    if (imageError) {
+      showStatus(imageError, "error");
+      return;
+    }
     if (!ipfsReady && !isIPFSConfigured()) {
       showStatus(
         "Chưa cấu hình Pinata trên server. Vui lòng thiết lập PINATA_JWT (hoặc PINATA_API_KEY và PINATA_SECRET_KEY) trong .env.",
@@ -197,33 +207,37 @@ function RentPage({ realEstate, account, onBack, onPropertyListed }) {
 
     setMinting(true);
     try {
-      let image = { cid: "", url: "" };
-      if (imageFile) {
-        showStatus("Đang upload hình ảnh lên IPFS...");
-        image = await uploadFileToIPFS(imageFile);
-      }
+      let tokenUri = preparedTokenUri;
+      if (!tokenUri) {
+        let image = { cid: "", url: "" };
+        if (imageFile) {
+          showStatus("Đang upload hình ảnh lên IPFS...");
+          image = await uploadFileToIPFS(imageFile);
+        }
 
-      const metadata = {
-        name: formData.name.trim(),
-        description: formData.description.trim(),
-        address: formData.address.trim(),
-        city: formData.city.trim(),
-        monthlyRent: formData.monthlyRent,
-        price: formData.monthlyRent,
-        leaseTerm: formData.leaseTerm,
-        listingType: "rent",
-        image: image.cid ? `ipfs://${image.cid}` : "",
-        createdAt: new Date().toISOString(),
-        owner: account,
-        dataVisibility: "public-ipfs",
-      };
+        const metadata = {
+          name: formData.name.trim(),
+          description: formData.description.trim(),
+          address: formData.address.trim(),
+          city: formData.city.trim(),
+          monthlyRent: formData.monthlyRent,
+          price: formData.monthlyRent,
+          leaseTerm: formData.leaseTerm,
+          listingType: "rent",
+          image: image.cid ? `ipfs://${image.cid}` : "",
+          createdAt: new Date().toISOString(),
+          owner: account,
+          dataVisibility: "public-ipfs",
+        };
 
-      showStatus("Đang upload metadata lên IPFS...");
-      const metadataResult = await uploadJSONToIPFS(metadata);
-      if (!metadataResult.cid) {
-        throw new Error("Không nhận được metadata CID hợp lệ.");
+        showStatus("Đang upload metadata lên IPFS...");
+        const metadataResult = await uploadJSONToIPFS(metadata);
+        if (!metadataResult.cid) {
+          throw new Error("Không nhận được metadata CID hợp lệ.");
+        }
+        tokenUri = `ipfs://${metadataResult.cid}`;
+        setPreparedTokenUri(tokenUri);
       }
-      const tokenUri = `ipfs://${metadataResult.cid}`;
 
       showStatus("Đang mint NFT lên blockchain...");
       const tx = await realEstate.mint(tokenUri);
@@ -376,7 +390,10 @@ function RentPage({ realEstate, account, onBack, onPropertyListed }) {
               <input
                 type="file"
                 accept="image/*"
-                onChange={(e) => setImageFile(e.target.files[0] || null)}
+                onChange={(e) => {
+                  setImageFile(e.target.files[0] || null);
+                  setPreparedTokenUri("");
+                }}
                 disabled={minting}
                 className="rent-page__input"
               />

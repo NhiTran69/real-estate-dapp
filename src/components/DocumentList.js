@@ -40,7 +40,7 @@ function DocumentList({ documents = [], className = "" }) {
 
           return (
             <li
-              key={doc.cid || doc.metadataCid || index}
+              key={`${index}-${doc.cid || doc.metadataCid || "doc"}`}
               className="document-list__item"
             >
               <div className="document-list__info">

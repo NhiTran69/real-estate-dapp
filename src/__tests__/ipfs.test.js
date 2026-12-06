@@ -68,6 +68,18 @@ describe("IPFS utility", () => {
     expect(isIPFSConfigured()).toBe(false);
   });
 
+  it("fetchIPFSStatus kiểm tra lại sau khi backend lỗi, nhưng cache khi đã sẵn sàng", async () => {
+    __clearIPFSUploadCache();
+    global.fetch
+      .mockRejectedValueOnce(new Error("Network error"))
+      .mockResolvedValueOnce(response({ body: { configured: true } }));
+
+    expect((await fetchIPFSStatus()).unreachable).toBe(true);
+    expect((await fetchIPFSStatus()).configured).toBe(true);
+    expect(await fetchIPFSStatus()).toMatchObject({ configured: true });
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
+
   it("từ chối file rỗng (0 byte), không gọi mạng", async () => {
     await expect(
       uploadFileToIPFS(new File([], "empty.pdf", { type: "application/pdf" }))

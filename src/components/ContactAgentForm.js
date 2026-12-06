@@ -181,11 +181,15 @@ function ContactAgentForm({ property, account, onClose }) {
                 Đóng
               </button>
             </div>
-            <p className="contact-modal__note">
-              Giới hạn: chưa có backend lưu trữ/gửi email tự động. Yêu cầu được
-              lưu trong localStorage của trình duyệt này và cần gửi qua ứng dụng
-              email.
-            </p>
+            {!process.env.REACT_APP_CONTACT_ENDPOINT && (
+              <p className="contact-modal__note">
+                Giới hạn: chưa có backend lưu trữ/gửi email tự động. Yêu cầu được
+                lưu trong localStorage của trình duyệt này và cần gửi qua ứng dụng
+                email.
+                {!process.env.REACT_APP_AGENT_EMAIL &&
+                  " Chưa cấu hình email agent (REACT_APP_AGENT_EMAIL), bạn cần tự nhập người nhận trong ứng dụng email."}
+              </p>
+            )}
           </div>
         ) : (
           <form className="contact-modal__form" onSubmit={handleSubmit}>
