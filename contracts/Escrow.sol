@@ -42,11 +42,18 @@ contract Escrow {
     mapping(uint256 => address) public completedSeller;
     mapping(uint256 => uint8) public cancellationReason;
 
+    // Pull payment: tiền hoàn/tiền bán được ghi nhận vào đây và người nhận tự
+    // gọi withdraw(). Nhờ vậy một địa chỉ từ chối nhận ETH (contract revert
+    // trong receive) không thể chặn cancelSale/finalizeSale và làm kẹt NFT.
+    mapping(address => uint256) public pendingWithdrawals;
+
+    // Ghi nhận tiền hoàn cho buyer (có thể rút qua withdraw()).
     event BuyerRefunded(
         uint256 indexed tokenId,
         address indexed buyer,
         uint256 amount
     );
+    // Ghi nhận tiền bán cho seller (có thể rút qua withdraw()).
     event SellerPaid(
         uint256 indexed tokenId,
         address indexed seller,
@@ -59,6 +66,7 @@ contract Escrow {
         uint256 totalDeposit
     );
     event SaleApproved(uint256 indexed tokenId, address indexed seller);
+    event Withdrawal(address indexed account, uint256 amount);
 
     modifier onlyBuyer(uint256 _nftID) {
         require(msg.sender == buyer[_nftID], "Only buyer can call this method");
@@ -210,20 +218,19 @@ contract Escrow {
         // Cập nhật trạng thái TRƯỚC khi chuyển tiền / NFT
         _resetSale(_nftID);
 
-        // Chuyển NFT cho buyer
-        IERC721(nftAddress).transferFrom(address(this), _buyer, _nftID);
-
-        // Chuyển đúng giá bán cho seller
-        (bool okSeller, ) = _seller.call{value: price}("");
-        require(okSeller, "Transfer to seller failed");
+        // Ghi nhận đúng giá bán cho seller (seller tự rút qua withdraw())
+        pendingWithdrawals[_seller] += price;
         emit SellerPaid(_nftID, _seller, price);
 
-        // Tiền dư (nếu có) hoàn lại buyer
+        // Tiền dư (nếu có) ghi nhận hoàn lại buyer
         uint256 excess = total - price;
         if (excess > 0) {
-            (bool okBuyer, ) = payable(_buyer).call{value: excess}("");
-            require(okBuyer, "Refund to buyer failed");
+            pendingWithdrawals[_buyer] += excess;
+            emit BuyerRefunded(_nftID, _buyer, excess);
         }
+
+        // Chuyển NFT cho buyer
+        IERC721(nftAddress).transferFrom(address(this), _buyer, _nftID);
     }
 
     // Hủy giao dịch khi inspection chưa đạt: hoàn tiền, trả NFT về seller
@@ -259,12 +266,26 @@ contract Escrow {
             _nftID
         );
 
-        // Hoàn tiền cho từng bên
+        // Ghi nhận tiền hoàn cho buyer (buyer tự rút qua withdraw())
         if (buyerRefund > 0) {
-            (bool okBuyer, ) = payable(_buyer).call{value: buyerRefund}("");
-            require(okBuyer, "Refund to buyer failed");
+            pendingWithdrawals[_buyer] += buyerRefund;
             emit BuyerRefunded(_nftID, _buyer, buyerRefund);
         }
+    }
+
+    /**
+     * @dev Rút toàn bộ tiền đang chờ (tiền hoàn cọc hoặc tiền bán).
+     * Cập nhật số dư về 0 trước khi chuyển để chống reentrancy.
+     */
+    function withdraw() public {
+        uint256 amount = pendingWithdrawals[msg.sender];
+        require(amount > 0, "Nothing to withdraw");
+
+        pendingWithdrawals[msg.sender] = 0;
+
+        (bool ok, ) = payable(msg.sender).call{value: amount}("");
+        require(ok, "Withdraw failed");
+        emit Withdrawal(msg.sender, amount);
     }
 
     // Xóa toàn bộ dữ liệu của một giao dịch

@@ -5,6 +5,7 @@ import Search from "./components/Search";
 import Home from "./components/Home";
 import RentPage from "./components/RentPage";
 import SellPage from "./components/SellPage";
+import WithdrawPanel from "./components/WithdrawPanel";
 import "./styles.css";
 import escrowAbi from "./abis/Escrow.json";
 import realEstateAbi from "./abis/RealEstate.json";
@@ -43,6 +44,8 @@ function App() {
   const [currentView, setCurrentView] = useState("properties"); // 'properties' | 'rent' | 'sell'
   const [connecting, setConnecting] = useState(false);
   const [walletError, setWalletError] = useState("");
+  // Tăng sau mỗi giao dịch để WithdrawPanel đọc lại số tiền chờ rút.
+  const [withdrawRefreshKey, setWithdrawRefreshKey] = useState(0);
   // Dữ liệu chỉ đọc (qua RPC) để xem danh sách khi chưa kết nối ví.
   const [readOnly, setReadOnly] = useState({
     realEstate: null,
@@ -269,6 +272,7 @@ function App() {
   };
 
   const refreshProperties = useCallback(async () => {
+    setWithdrawRefreshKey((key) => key + 1);
     if (realEstate) {
       await loadProperties(realEstate);
     } else if (readOnly.realEstate) {
@@ -299,6 +303,14 @@ function App() {
             Thử kết nối lại
           </button>
         </div>
+      )}
+
+      {account && (
+        <WithdrawPanel
+          escrow={escrow}
+          account={account}
+          refreshKey={withdrawRefreshKey}
+        />
       )}
 
       <main>

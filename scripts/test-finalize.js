@@ -79,9 +79,11 @@ async function main() {
       await escrow.connect(inspector).updateInspectionStatus(1, true)
     ).wait();
 
-    console.log("Seller trước finalize:", await bal(seller.address));
     await (await escrow.connect(inspector).finalizeSale(1)).wait();
-    console.log("Seller sau finalize  :", await bal(seller.address), "(tăng đúng 10 ETH)");
+    console.log("Seller chờ rút       :", formatEther(await escrow.pendingWithdrawals(seller.address)), "ETH (đúng 10 ETH)");
+    console.log("Seller trước withdraw:", await bal(seller.address));
+    await (await escrow.connect(seller).withdraw()).wait();
+    console.log("Seller sau withdraw  :", await bal(seller.address), "(tăng ~10 ETH, trừ gas)");
     console.log("NFT owner là buyer   :", (await realEstate.ownerOf(1)) === buyer.address);
     console.log("Balance Escrow       :", await bal(addressOf(escrow)));
     console.log("isListed             :", await escrow.isListed(1));
@@ -106,12 +108,15 @@ async function main() {
       "Inspection not passed"
     );
 
-    const buyerBefore = await bal(buyer.address);
     await (await escrow.connect(seller).cancelSale(1)).wait();
+    console.log("Buyer chờ rút      :", formatEther(await escrow.pendingWithdrawals(buyer.address)), "ETH (đúng 3 ETH)");
+
+    const buyerBefore = await bal(buyer.address);
+    await (await escrow.connect(buyer).withdraw()).wait();
     const buyerAfter = await bal(buyer.address);
 
-    console.log("Buyer trước cancel :", buyerBefore);
-    console.log("Buyer sau cancel   :", buyerAfter, "(tăng đúng 3 ETH)");
+    console.log("Buyer trước withdraw:", buyerBefore);
+    console.log("Buyer sau withdraw  :", buyerAfter, "(tăng ~3 ETH, trừ gas)");
     console.log("NFT owner là seller:", (await realEstate.ownerOf(1)) === seller.address);
     console.log("Balance Escrow     :", await bal(addressOf(escrow)));
     console.log("isListed           :", await escrow.isListed(1));

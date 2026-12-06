@@ -552,7 +552,7 @@ function Home({
         await onRefreshProperties();
       }
       showStatus(
-        "Giao dịch đã hoàn tất: NFT đã chuyển cho buyer và tiền đã trả cho seller.",
+        "Giao dịch đã hoàn tất: NFT đã chuyển cho buyer. Tiền bán đã được ghi nhận cho seller, seller bấm \"Rút tiền\" để nhận về ví.",
         "success"
       );
     } catch (error) {
@@ -585,7 +585,7 @@ function Home({
     if (
       askForConfirmation &&
       !window.confirm(
-        "Bạn chắc chắn muốn hủy giao dịch? Buyer sẽ được hoàn lại toàn bộ tiền cọc đã nạp."
+        "Bạn chắc chắn muốn hủy giao dịch? Toàn bộ tiền cọc đã nạp sẽ được ghi nhận để buyer rút lại."
       )
     ) {
       showStatus("Bạn đã bỏ qua việc hủy giao dịch.", "info");
@@ -605,7 +605,7 @@ function Home({
       }
       showStatus(
         Number(refundAmount) > 0
-          ? `Đã hủy giao dịch và hoàn lại ${refundAmount} ETH tiền cọc cho buyer.`
+          ? `Đã hủy giao dịch. ${refundAmount} ETH tiền cọc đã được ghi nhận để buyer rút lại (nút "Rút tiền").`
           : "Đã hủy giao dịch.",
         "success"
       );

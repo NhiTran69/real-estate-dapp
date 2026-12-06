@@ -272,18 +272,22 @@ describe("RealEstate + Escrow", () => {
       await approveSale();
     };
 
-    it("hoàn tất: NFT về buyer, seller nhận đúng giá, escrow sạch", async () => {
+    it("hoàn tất: NFT về buyer, seller được ghi nhận đúng giá và rút được", async () => {
       await prepareFinalize();
-
-      const sellerBefore = await balanceOf(seller.address);
 
       await expect(escrow.connect(inspector).finalizeSale(NFT_ID))
         .to.emit(escrow, "SellerPaid")
         .withArgs(NFT_ID, seller.address, eth(PRICE));
 
-      const sellerAfter = await balanceOf(seller.address);
+      expect(await escrow.pendingWithdrawals(seller.address)).to.equal(eth(PRICE));
+      expect(await escrow.getBalance()).to.equal(eth(PRICE));
 
-      expect(sellerAfter.sub(sellerBefore)).to.equal(eth(PRICE));
+      await expect(escrow.connect(seller).withdraw())
+        .to.emit(escrow, "Withdrawal")
+        .withArgs(seller.address, eth(PRICE))
+        .and.to.changeEtherBalance(seller, eth(PRICE));
+
+      expect(await escrow.pendingWithdrawals(seller.address)).to.equal(0);
       expect(await realEstate.ownerOf(NFT_ID)).to.equal(buyer.address);
       expect(await escrow.getBalance()).to.equal(0);
       expect(await escrow.isListed(NFT_ID)).to.equal(false);
@@ -348,6 +352,11 @@ describe("RealEstate + Escrow", () => {
         .to.emit(escrow, "BuyerRefunded")
         .withArgs(NFT_ID, buyer.address, eth("2"));
 
+      expect(await escrow.pendingWithdrawals(buyer.address)).to.equal(eth("2"));
+      await expect(escrow.connect(buyer).withdraw()).to.changeEtherBalance(
+        buyer,
+        eth("2")
+      );
       expect(await escrow.getBalance()).to.equal(0);
       expect(await realEstate.ownerOf(NFT_ID)).to.equal(seller.address);
       expect(await escrow.isListed(NFT_ID)).to.equal(false);
@@ -355,14 +364,16 @@ describe("RealEstate + Escrow", () => {
       expect(await escrow.buyerDeposit(NFT_ID)).to.equal(0);
     });
 
-    it("seller hủy: buyer nhận lại đúng tiền cọc", async () => {
+    it("seller hủy: buyer rút lại đúng tiền cọc", async () => {
       await depositDeposit(ESCROW);
-      const buyerBefore = await balanceOf(buyer.address);
 
       await escrow.connect(seller).cancelSale(NFT_ID);
 
-      const buyerAfter = await balanceOf(buyer.address);
-      expect(buyerAfter.sub(buyerBefore)).to.equal(eth(ESCROW));
+      expect(await escrow.pendingWithdrawals(buyer.address)).to.equal(eth(ESCROW));
+      await expect(escrow.connect(buyer).withdraw()).to.changeEtherBalance(
+        buyer,
+        eth(ESCROW)
+      );
       expect(await realEstate.ownerOf(NFT_ID)).to.equal(seller.address);
       expect(await escrow.cancellationReason(NFT_ID)).to.equal(1);
     });
@@ -370,12 +381,10 @@ describe("RealEstate + Escrow", () => {
     it("inspector hủy khi inspection chưa đạt", async () => {
       await depositDeposit(ESCROW);
       await passInspection(NFT_ID, false);
-      const buyerBefore = await balanceOf(buyer.address);
 
       await escrow.connect(inspector).cancelSale(NFT_ID);
 
-      const buyerAfter = await balanceOf(buyer.address);
-      expect(buyerAfter.sub(buyerBefore)).to.equal(eth(ESCROW));
+      expect(await escrow.pendingWithdrawals(buyer.address)).to.equal(eth(ESCROW));
       expect(await escrow.cancellationReason(NFT_ID)).to.equal(3);
       expect(await realEstate.ownerOf(NFT_ID)).to.equal(seller.address);
     });
@@ -423,6 +432,77 @@ describe("RealEstate + Escrow", () => {
       expect(await escrow.purchasePrice(NFT_ID)).to.equal(eth("12"));
       expect(await escrow.escrowAmount(NFT_ID)).to.equal(eth("6"));
       expect(await escrow.buyer(NFT_ID)).to.equal(ZERO_ADDRESS);
+    });
+  });
+
+  describe("Withdraw (pull payment)", () => {
+    let actor;
+
+    beforeEach(async () => {
+      const Actor = await ethers.getContractFactory("RejectingActor");
+      actor = await Actor.deploy();
+      await actor.deployed();
+    });
+
+    it("từ chối rút khi không có tiền chờ", async () => {
+      await expect(escrow.connect(stranger).withdraw()).to.be.revertedWith(
+        "Nothing to withdraw"
+      );
+    });
+
+    it("không rút được hai lần", async () => {
+      await listProperty();
+      await depositDeposit("2");
+      await escrow.connect(buyer).cancelSale(NFT_ID);
+
+      await escrow.connect(buyer).withdraw();
+      await expect(escrow.connect(buyer).withdraw()).to.be.revertedWith(
+        "Nothing to withdraw"
+      );
+    });
+
+    it("buyer từ chối nhận ETH không chặn được seller hủy giao dịch", async () => {
+      await listProperty();
+      await actor.deposit(escrow.address, NFT_ID, { value: eth("2") });
+      expect(await escrow.buyer(NFT_ID)).to.equal(actor.address);
+
+      await expect(escrow.connect(seller).cancelSale(NFT_ID))
+        .to.emit(escrow, "BuyerRefunded")
+        .withArgs(NFT_ID, actor.address, eth("2"));
+
+      // NFT về lại seller, tiền cọc chờ actor tự rút.
+      expect(await realEstate.ownerOf(NFT_ID)).to.equal(seller.address);
+      expect(await escrow.isListed(NFT_ID)).to.equal(false);
+      expect(await escrow.pendingWithdrawals(actor.address)).to.equal(eth("2"));
+
+      // Actor vẫn từ chối ETH thì chỉ actor bị ảnh hưởng.
+      await expect(actor.withdraw(escrow.address)).to.be.revertedWith(
+        "Withdraw failed"
+      );
+      expect(await escrow.pendingWithdrawals(actor.address)).to.equal(eth("2"));
+
+      await actor.setAcceptEther(true);
+      await actor.withdraw(escrow.address);
+      expect(await balanceOf(actor.address)).to.equal(eth("2"));
+      expect(await escrow.getBalance()).to.equal(0);
+    });
+
+    it("seller từ chối nhận ETH không chặn được finalize", async () => {
+      await actor.mintAndList(realEstate.address, escrow.address, eth(PRICE), eth(ESCROW));
+      const tokenId = 2;
+      expect(await escrow.sellerOf(tokenId)).to.equal(actor.address);
+
+      await depositDeposit(PRICE, buyer, tokenId);
+      await passInspection(tokenId, true);
+      await actor.approveSale(escrow.address, tokenId);
+
+      await expect(escrow.connect(inspector).finalizeSale(tokenId))
+        .to.emit(escrow, "SellerPaid")
+        .withArgs(tokenId, actor.address, eth(PRICE));
+
+      expect(await realEstate.ownerOf(tokenId)).to.equal(buyer.address);
+      expect(await escrow.saleCompleted(tokenId)).to.equal(true);
+      expect(await escrow.pendingWithdrawals(actor.address)).to.equal(eth(PRICE));
     });
   });
 
