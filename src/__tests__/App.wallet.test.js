@@ -5,6 +5,11 @@ import { createRoot } from "react-dom/client";
 import App from "../App";
 import { ethers } from "ethers";
 
+// Không gọi RPC thật trong test kết nối ví.
+jest.mock("../utils/readOnlyContracts", () => ({
+  getReadOnlyContracts: () => Promise.resolve(null),
+}));
+
 const USER_REJECTED = Object.assign(new Error("User rejected request"), {
   code: 4001,
 });

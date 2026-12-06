@@ -10,6 +10,7 @@ import escrowAbi from "./abis/Escrow.json";
 import realEstateAbi from "./abis/RealEstate.json";
 import config from "./config.json";
 import { fetchJSONFromIPFS, resolveIPFSUrl } from "./utils/ipfs";
+import { getReadOnlyContracts } from "./utils/readOnlyContracts";
 
 const SUPPORTED_NETWORKS = Object.keys(config).join(", ");
 
@@ -42,27 +43,34 @@ function App() {
   const [currentView, setCurrentView] = useState("properties"); // 'properties' | 'rent' | 'sell'
   const [connecting, setConnecting] = useState(false);
   const [walletError, setWalletError] = useState("");
+  // Dữ liệu chỉ đọc (qua RPC) để xem danh sách khi chưa kết nối ví.
+  const [readOnly, setReadOnly] = useState({
+    realEstate: null,
+    escrow: null,
+    properties: [],
+  });
+
+  const activeProperties = account ? properties : readOnly.properties;
 
   const filteredProperties = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
 
     if (!term) {
-      return properties;
+      return activeProperties;
     }
 
-    return properties.filter((property) =>
+    return activeProperties.filter((property) =>
       [property.name, property.city, property.address]
         .filter(Boolean)
         .join(" ")
         .toLowerCase()
         .includes(term)
     );
-  }, [properties, searchTerm]);
+  }, [activeProperties, searchTerm]);
 
-  const loadProperties = useCallback(async (contract) => {
+  const fetchProperties = useCallback(async (contract) => {
     if (!contract) {
-      setProperties([]);
-      return;
+      return [];
     }
 
     const totalSupply = await contract.totalSupply();
@@ -96,8 +104,30 @@ function App() {
       }
     }
 
-    setProperties(loadedProperties);
+    return loadedProperties;
   }, []);
+
+  const loadProperties = useCallback(
+    async (contract) => {
+      setProperties(await fetchProperties(contract));
+    },
+    [fetchProperties]
+  );
+
+  const loadReadOnly = useCallback(async () => {
+    const contracts = await getReadOnlyContracts();
+    if (!contracts) return;
+    try {
+      const readOnlyProperties = await fetchProperties(contracts.realEstate);
+      setReadOnly({ ...contracts, properties: readOnlyProperties });
+    } catch (error) {
+      console.warn("Không thể tải danh sách chỉ đọc:", error.message);
+    }
+  }, [fetchProperties]);
+
+  useEffect(() => {
+    loadReadOnly();
+  }, [loadReadOnly]);
 
   const clearWalletState = useCallback(() => {
     setAccount("");
@@ -241,8 +271,10 @@ function App() {
   const refreshProperties = useCallback(async () => {
     if (realEstate) {
       await loadProperties(realEstate);
+    } else if (readOnly.realEstate) {
+      await loadReadOnly();
     }
-  }, [realEstate, loadProperties]);
+  }, [realEstate, readOnly.realEstate, loadProperties, loadReadOnly]);
 
   return (
     <div className="app">
@@ -303,8 +335,8 @@ function App() {
             selectedProperty={selectedProperty}
             onSelectProperty={setSelectedProperty}
             onClose={() => setSelectedProperty(null)}
-            escrow={escrow}
-            realEstate={realEstate}
+            escrow={escrow || readOnly.escrow}
+            realEstate={realEstate || readOnly.realEstate}
             account={account}
             onRefreshProperties={refreshProperties}
           />

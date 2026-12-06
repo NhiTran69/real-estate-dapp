@@ -14,9 +14,12 @@ const waitDeploy = (c) =>
 const ABI_DIR = path.join(__dirname, "..", "src", "abis");
 const CONFIG_PATH = path.join(__dirname, "..", "src", "config.json");
 
-// TODO: thay bằng CID metadata thật (hoặc thư mục metadata của nhóm)
-// này để test cho đến khi deploy lên IPFS sẽ thay sau 
-const BASE_URI = "/metadata";
+// Gốc tokenURI cho các property mẫu: tokenURI = `${BASE_URI}/<id>.json`.
+// - Mặc định "/metadata": đọc từ public/metadata (chỉ dùng cho local dev).
+// - Khi đã upload thư mục metadata lên IPFS, đặt METADATA_BASE_URI=ipfs://<CID thư mục>
+//   trong .env để NFT trỏ tới metadata thật.
+require("dotenv").config();
+const BASE_URI = (process.env.METADATA_BASE_URI || "/metadata").replace(/\/+$/, "");
 
 // 6 property mẫu: giá bán và tiền cọc (ETH)
 const PROPERTIES = [

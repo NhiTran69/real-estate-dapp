@@ -842,6 +842,13 @@ function Home({
               </div>
 
               <div className="home__actions">
+                {isListed && !account && (
+                  <p className="home__hint">
+                    Bạn đang xem ở chế độ chỉ đọc. Kết nối ví MetaMask để đặt
+                    cọc hoặc mua bất động sản này.
+                  </p>
+                )}
+
                 {isListed && !hasBuyer && !isCurrentSeller && (
                   <>
                     <button
