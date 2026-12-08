@@ -285,6 +285,11 @@ input {
   width: 100%;
 }
 
+.card:focus-visible {
+  outline: 3px solid #2563eb;
+  outline-offset: 2px;
+}
+
 .card:hover {
   box-shadow: 1px 1px 5px var(--gray);
 }
@@ -327,17 +332,32 @@ input {
 
 .home__actions {
   align-items: center;
-  /* căn giữa 2 nút */
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
 .home__buy,
 .home__contact {
+  align-items: center;
   border-radius: 4px;
   cursor: pointer;
+  display: inline-flex;
   font-size: 16px;
+  justify-content: center;
+  min-height: 56px;
+  min-width: 140px;
   padding: 13px 24px;
+}
+
+.home__deposit-input {
+  border: 1px solid var(--purple);
+  border-radius: 4px;
+  box-sizing: border-box;
+  font-size: 16px;
+  height: 56px;
+  padding: 13px 16px;
+  width: 140px;
 }
 
 .home__buy {
@@ -348,6 +368,11 @@ input {
   font-weight: 600;
   margin-top: 15px;
   opacity: 0.65;
+}
+
+.home__buy:not(:disabled) {
+  cursor: pointer;
+  opacity: 1;
 }
 
 .home__contact {
@@ -412,4 +437,886 @@ input {
     margin-top: 8px;
     width: 100%;
   }
+}
+
+/* ========== Document Form Styles ========== */
+.document-form {
+  background: var(--white);
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  padding: 20px;
+  margin-top: 20px;
+}
+
+.document-form h4 {
+  margin: 0 0 15px 0;
+  font-size: 18px;
+  color: var(--black);
+}
+
+.document-form__form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.document-form__group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.document-form__group label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--black);
+}
+
+.document-form__input {
+  padding: 10px 12px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 14px;
+  font-family: inherit;
+}
+
+.document-form__textarea {
+  padding: 10px 12px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 14px;
+  font-family: inherit;
+  min-height: 80px;
+  resize: vertical;
+}
+
+.document-form__button {
+  background-color: var(--purple);
+  border: 0;
+  border-radius: 4px;
+  color: var(--white);
+  font-size: 14px;
+  font-weight: 600;
+  padding: 10px 20px;
+  cursor: pointer;
+  margin-top: 8px;
+}
+
+.document-form__button:disabled {
+  background-color: #bdbdbd;
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.document-form__button:not(:disabled):hover {
+  background-color: var(--purple-dark);
+}
+
+.document-form__error {
+  color: #d32f2f;
+  font-size: 13px;
+  margin-top: 8px;
+}
+
+.document-form__success {
+  color: var(--green);
+  font-size: 13px;
+  margin-top: 8px;
+}
+
+.document-form__hint {
+  font-size: 12px;
+  color: var(--gray);
+  margin-top: 10px;
+  font-style: italic;
+}
+
+/* ========== Document List Styles ========== */
+.document-list {
+  margin-top: 20px;
+}
+
+.document-list h4 {
+  margin: 0 0 12px 0;
+  font-size: 18px;
+  color: var(--black);
+}
+
+.document-list__empty {
+  color: var(--gray);
+  font-size: 14px;
+  font-style: italic;
+}
+
+.document-list__items {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.document-list__item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px;
+  background: #fafafa;
+  border: 1px solid #eee;
+  border-radius: 6px;
+}
+
+.document-list__info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.document-list__name {
+  font-weight: 600;
+  color: var(--black);
+  font-size: 14px;
+}
+
+.document-list__type {
+  font-size: 12px;
+  color: var(--purple);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.document-list__size {
+  font-size: 12px;
+  color: var(--gray);
+}
+
+.document-list__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.document-list__link {
+  font-size: 12px;
+  color: var(--purple);
+  text-decoration: none;
+  padding: 6px 10px;
+  border: 1px solid var(--purple);
+  border-radius: 4px;
+}
+
+.document-list__link:hover {
+  background-color: var(--purple);
+  color: var(--white);
+}
+
+.document-list__link--meta {
+  border-color: var(--gray);
+  color: var(--gray);
+}
+
+.document-list__link--meta:hover {
+  background-color: var(--gray);
+  color: var(--white);
+}
+
+/* ========== Documents Section ========== */
+.documents-section {
+  margin-top: 25px;
+  padding-top: 20px;
+  border-top: 1px solid #ddd;
+}
+
+.document-status {
+  font-size: 13px;
+  margin: 8px 0;
+  color: var(--purple);
+  font-weight: 500;
+}
+
+/* ========== Rent Page Styles ========== */
+.rent-page {
+  max-width: 700px;
+  margin: 0 auto;
+  padding: 20px;
+}
+
+.rent-page__header {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  margin-bottom: 25px;
+}
+
+.rent-page__header h1 {
+  margin: 0;
+  font-size: 28px;
+}
+
+.rent-page__status {
+  font-size: 14px;
+  margin-bottom: 15px;
+  padding: 10px;
+  background: #f0f0f0;
+  border-radius: 4px;
+  color: var(--black);
+}
+
+.rent-page__error {
+  font-size: 14px;
+  color: #d32f2f;
+  padding: 20px;
+  text-align: center;
+}
+
+.rent-page__form {
+  background: var(--white);
+  padding: 25px;
+  border-radius: 8px;
+  border: 1px solid #ddd;
+}
+
+.rent-page__group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 15px;
+}
+
+.rent-page__group label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--black);
+}
+
+.rent-page__input {
+  padding: 10px 12px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 14px;
+  font-family: inherit;
+}
+
+.rent-page__textarea {
+  padding: 10px 12px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 14px;
+  font-family: inherit;
+  min-height: 100px;
+  resize: vertical;
+}
+
+.rent-page__submit {
+  background-color: var(--purple);
+  border: 0;
+  border-radius: 4px;
+  color: var(--white);
+  font-size: 16px;
+  font-weight: 600;
+  padding: 12px 30px;
+  cursor: pointer;
+  width: 100%;
+  margin-top: 10px;
+}
+
+.rent-page__submit:disabled {
+  background-color: #bdbdbd;
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.rent-page__submit:not(:disabled):hover {
+  background-color: var(--purple-dark);
+}
+
+.rent-page__note {
+  margin-top: 15px;
+  font-size: 13px;
+  color: var(--gray);
+}
+
+.rent-page__success {
+  background: #e8f5e9;
+  padding: 20px;
+  border-radius: 8px;
+  border: 1px solid var(--green);
+  margin-bottom: 25px;
+}
+
+.rent-page__success h2 {
+  margin: 0 0 10px 0;
+  color: var(--green);
+}
+
+.rent-page__document-form {
+  background: var(--white);
+  padding: 20px;
+  border-radius: 8px;
+  border: 1px solid #ddd;
+  margin-bottom: 25px;
+}
+
+.rent-page__document-form h3 {
+  margin: 0 0 15px 0;
+  font-size: 18px;
+  color: var(--black);
+}
+
+.rent-page__back {
+  background-color: transparent;
+  border: 1px solid var(--purple);
+  border-radius: 4px;
+  color: var(--purple);
+  font-size: 14px;
+  font-weight: 600;
+  padding: 10px 25px;
+  cursor: pointer;
+}
+
+.rent-page__back:hover {
+  background-color: #f7f7f7;
+}
+
+.rent-page__doc-list {
+  margin-top: 20px;
+}
+
+@media screen and (max-width: 768px) {
+  .rent-page {
+    padding: 15px;
+  }
+
+  .rent-page__form {
+    padding: 15px;
+  }
+
+  .rent-page__header h1 {
+    font-size: 22px;
+  }
+}
+/* ========== Wallet status banner ========== */
+.wallet-banner {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: center;
+  font-size: 14px;
+  padding: 10px 20px;
+}
+
+.wallet-banner--error {
+  background: #fdecea;
+  border-bottom: 1px solid #f5c2c0;
+  color: #b3261e;
+}
+
+.wallet-banner--info {
+  background: #eef1ff;
+  border-bottom: 1px solid #d5dbff;
+  color: var(--purple-dark);
+}
+
+.wallet-banner button {
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  color: inherit;
+  cursor: pointer;
+  font-weight: 600;
+  padding: 5px 10px;
+}
+
+.navigation__connect:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+.navigation__links a.navigation__link--active {
+  color: var(--purple);
+  font-weight: 700;
+}
+
+/* ========== Search clear button ========== */
+.search-box__clear {
+  align-items: center;
+  background: #e9e7ff;
+  border-radius: 50%;
+  color: var(--purple-dark);
+  display: flex;
+  font-size: 20px;
+  font-weight: 700;
+  height: 30px;
+  justify-content: center;
+  line-height: 1;
+  padding: 0;
+  right: 12px;
+  width: 30px;
+  z-index: 1;
+}
+
+.search-box__clear:hover,
+.search-box__clear:focus-visible {
+  background: var(--purple);
+  color: var(--white);
+}
+
+/* ========== Home / escrow status ========== */
+.cards__empty {
+  color: var(--gray);
+  font-size: 15px;
+  grid-column: 1 / -1;
+  padding: 25px 0;
+}
+
+.home__image-placeholder {
+  align-items: center;
+  background: #f0f0f0;
+  color: var(--gray);
+  display: flex;
+  height: 360px;
+  justify-content: center;
+  width: 100%;
+}
+
+.escrow-summary {
+  background: #faf9ff;
+  border: 1px solid #e3e0ff;
+  border-radius: 6px;
+  margin: 12px 0;
+  padding: 10px 14px;
+}
+
+.escrow-summary p {
+  margin: 4px 0;
+}
+
+.transaction-status {
+  border-radius: 4px;
+  font-size: 14px;
+  margin: 10px 0;
+  padding: 9px 12px;
+}
+
+.transaction-status--info {
+  background: #f0f0f0;
+}
+
+.transaction-status--success {
+  background: #e8f5e9;
+  color: #2e7d32;
+}
+
+.transaction-status--error {
+  background: #fdecea;
+  color: #b3261e;
+}
+
+.home__hint {
+  color: var(--gray);
+  flex-basis: 100%;
+  font-size: 13px;
+  margin: 4px 0;
+}
+
+.home__buy--danger {
+  background-color: #c62828;
+}
+
+.home__buy--danger:not(:disabled):hover {
+  background-color: #8e0000;
+}
+
+.document-form__status {
+  color: var(--purple-dark);
+  font-size: 13px;
+  margin-top: 8px;
+}
+
+.document-list__note {
+  color: var(--gray);
+  font-size: 12px;
+  margin: 0 0 10px;
+}
+
+.document-list__description,
+.document-list__meta,
+.document-list__cid {
+  color: var(--gray);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.document-list__cid {
+  font-family: monospace;
+}
+
+.rent-page__status--error {
+  background: #fdecea;
+  color: #b3261e;
+}
+
+.rent-page__status--success {
+  background: #e8f5e9;
+  color: #2e7d32;
+}
+
+/* ========== Sell page ========== */
+.sell-page {
+  margin: 0 auto;
+  max-width: 760px;
+  padding: 20px;
+}
+
+.sell-page__grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.sell-page__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 15px;
+}
+
+.sell-page__actions button {
+  background-color: var(--purple);
+  border: 0;
+  border-radius: 4px;
+  color: var(--white);
+  cursor: pointer;
+  font-weight: 600;
+  padding: 10px 18px;
+}
+
+.sell-page__progress {
+  background: #faf9ff;
+  border: 1px solid #e3e0ff;
+  border-radius: 6px;
+  font-size: 13px;
+  margin-bottom: 15px;
+  padding: 10px 14px;
+}
+
+.sell-page__progress p {
+  margin: 0 0 6px;
+}
+
+.sell-page__progress ul {
+  margin: 0;
+  overflow-wrap: anywhere;
+  padding-left: 20px;
+}
+
+/* ========== Contact modal ========== */
+.contact-modal {
+  align-items: center;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  inset: 0;
+  justify-content: center;
+  padding: 20px;
+  position: fixed;
+  z-index: 20;
+}
+
+.contact-modal__content {
+  background: var(--white);
+  border-radius: 8px;
+  max-height: 90vh;
+  max-width: 520px;
+  overflow-y: auto;
+  padding: 28px;
+  position: relative;
+  width: 100%;
+}
+
+.contact-modal__content h2 {
+  margin: 0 0 4px;
+}
+
+.contact-modal__subtitle {
+  color: var(--gray);
+  font-size: 13px;
+  margin: 0 0 18px;
+}
+
+.contact-modal__close {
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  font-size: 28px;
+  line-height: 1;
+  position: absolute;
+  right: 14px;
+  top: 10px;
+}
+
+.contact-modal__form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.contact-modal__form label {
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+  font-weight: 600;
+  gap: 5px;
+}
+
+.contact-modal__form input,
+.contact-modal__form textarea {
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 14px;
+  padding: 9px 11px;
+}
+
+.contact-modal__form button,
+.contact-modal__actions button {
+  background: var(--purple);
+  border: 0;
+  border-radius: 4px;
+  color: var(--white);
+  cursor: pointer;
+  font-weight: 600;
+  padding: 11px 18px;
+}
+
+.contact-modal__form button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.contact-modal__error {
+  color: #b3261e;
+  font-size: 13px;
+  margin: 0;
+}
+
+.contact-modal__success p {
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.contact-modal__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 15px 0;
+}
+
+.contact-modal__email-link {
+  background: transparent;
+  border: 1px solid var(--purple);
+  border-radius: 4px;
+  color: var(--purple);
+  font-weight: 600;
+  padding: 10px 18px;
+}
+
+.contact-modal__note {
+  color: var(--gray);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+@media screen and (max-width: 768px) {
+  .sell-page__grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.card__image-placeholder {
+  align-items: center;
+  background: #f0f0f0;
+  color: var(--gray);
+  display: flex;
+  font-size: 14px;
+  height: 100%;
+  justify-content: center;
+  width: 100%;
+}
+
+.document-list__preview {
+  display: inline-block;
+  margin-top: 8px;
+  max-width: 240px;
+}
+
+.document-list__preview-img {
+  border: 1px solid #e0e0e0;
+  border-radius: 6px;
+  display: block;
+  max-height: 160px;
+  max-width: 100%;
+  object-fit: cover;
+}
+
+/* ---------- Bộ lọc nâng cao ---------- */
+.search {
+  margin: 0 auto;
+  max-width: 565px;
+  width: 100%;
+}
+
+.search-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.search-filters__field {
+  display: flex;
+  flex: 1 1 150px;
+  flex-direction: column;
+  font-size: 0.8rem;
+  gap: 4px;
+  text-align: left;
+}
+
+.search-filters__field select {
+  border: 0;
+  border-radius: 2px;
+  padding: 8px;
+}
+
+/* ---------- Badge trạng thái trên Card ---------- */
+.status-badge {
+  background: var(--purple);
+  border-radius: 12px;
+  color: var(--white);
+  font-size: 0.75rem;
+  font-weight: 600;
+  left: 8px;
+  padding: 4px 10px;
+  position: absolute;
+  top: 8px;
+  z-index: 1;
+}
+
+.status-badge--listed { background: var(--green); }
+.status-badge--in_escrow { background: #e69500; }
+.status-badge--sold { background: var(--gray); }
+.status-badge--rent_listed { background: var(--purple); }
+.status-badge--rent_active { background: var(--purple-dark); }
+
+/* ---------- Badge vai trò ví ---------- */
+.role-badges {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.role-badge {
+  background: #ecebff;
+  border: 1px solid var(--purple);
+  border-radius: 12px;
+  color: var(--purple-dark);
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 2px 10px;
+}
+
+/* ---------- Stepper Escrow ---------- */
+.escrow-stepper {
+  display: flex;
+  gap: 4px;
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+}
+
+.escrow-stepper__step {
+  align-items: center;
+  color: var(--gray);
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  font-size: 0.75rem;
+  gap: 4px;
+  text-align: center;
+}
+
+.escrow-stepper__index {
+  align-items: center;
+  border: 2px solid #ccc;
+  border-radius: 50%;
+  display: flex;
+  height: 28px;
+  justify-content: center;
+  width: 28px;
+}
+
+.escrow-stepper__step--done { color: var(--green); }
+.escrow-stepper__step--done .escrow-stepper__index {
+  background: var(--green);
+  border-color: var(--green);
+  color: var(--white);
+}
+
+.escrow-stepper__step--current { color: var(--purple-dark); font-weight: 600; }
+.escrow-stepper__step--current .escrow-stepper__index { border-color: var(--purple); }
+
+/* ---------- Bóc tách chi phí ---------- */
+.cost-breakdown {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.cost-breakdown caption {
+  font-weight: 600;
+  margin-bottom: 4px;
+  text-align: left;
+}
+
+.cost-breakdown th,
+.cost-breakdown td {
+  border-bottom: 1px solid #e3e0ff;
+  padding: 4px 0;
+}
+
+.cost-breakdown th { font-weight: normal; text-align: left; }
+.cost-breakdown td { text-align: right; }
+.cost-breakdown__total th,
+.cost-breakdown__total td { font-weight: 700; }
+
+.escrow-deadline { font-size: 0.9rem; }
+.escrow-deadline--expired { color: #c0392b; }
+
+/* ---------- Lịch sử on-chain ---------- */
+.property-history {
+  margin: 16px 0;
+}
+
+.property-history__list {
+  border-left: 2px solid #e3e0ff;
+  list-style: none;
+  margin: 0;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 0 0 0 12px;
+}
+
+.property-history__item {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.85rem;
+  gap: 2px;
+  padding: 6px 0;
+}
+
+.property-history__item small { color: var(--gray); }
+
+.property-history__event {
+  color: var(--purple-dark);
+  font-weight: 600;
 }

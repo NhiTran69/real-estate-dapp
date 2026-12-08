@@ -1,0 +1,16 @@
+{
+  "name": "Riverside Apartment",
+  "description": "Căn hộ cho thuê mẫu để kiểm thử luồng thuê on-chain.",
+  "image": "https://images.unsplash.com/photo-1502672260266-1c1ef2d93688?auto=format&fit=crop&w=1200&q=80",
+  "address": "27 Bach Dang",
+  "city": "Da Nang",
+  "listingType": "rent",
+  "rentCurrency": "ETH",
+  "monthlyRent": "0.5",
+  "price": "0.5",
+  "securityDeposit": "1",
+  "leaseMonths": 12,
+  "bedrooms": 2,
+  "bathrooms": 1,
+  "area": 850
+}

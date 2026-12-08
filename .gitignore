@@ -158,6 +158,9 @@ node_modules/
 cache/
 artifacts/
 
+# Công cụ chạy trên Windows tạo cache cục bộ
+.localappdata/
+
 # Frontend build
 build/
 dist/

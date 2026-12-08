@@ -1,5 +1,9 @@
 # Bảng phân công dự án Real Estate DApp
 
+> **Cập nhật:** Kế hoạch dưới đây là bản gốc. Thiết kế hiện tại đã bỏ vai trò
+> `lender` và `depositLoan`; hành vi thực tế xem tại `contracts/Escrow.sol`,
+> `test/Escrow.js` và `docs/test-accounts.md`.
+
 ## Cấu trúc thư mục thống nhất
 
 ```text
@@ -82,8 +86,12 @@ Hai người cùng thực hiện:
 - Viết hàm `finalizeSale()`:
   - Kiểm tra đủ các điều kiện.
   - Chuyển NFT.
-  - Chuyển tiền cho các bên liên quan.
+  - Ghi nhận tiền cho các bên liên quan vào `pendingWithdrawals`.
 - Viết hàm `cancelSale()` để hoàn tiền khi inspection thất bại.
+- Tiền không được chuyển trực tiếp (push) mà theo cơ chế pull payment:
+  `finalizeSale()`/`cancelSale()` chỉ ghi nhận số dư, người nhận tự gọi
+  `withdraw()` để rút. Nhờ vậy một địa chỉ từ chối nhận ETH không thể làm
+  revert giao dịch và khóa NFT/tiền của bên còn lại.
 
 ### 2.5. Viết NFT contract `contracts/RealEstate.sol`
 

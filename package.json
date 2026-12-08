@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "dependencies": {
+    "dotenv": "^10.0.0",
     "ethers": "^5.8.0",
+    "express": "^4.22.3",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-scripts": "^5.0.1",
@@ -12,16 +14,26 @@
   "devDependencies": {
     "@nomicfoundation/hardhat-toolbox": "^2.0.0",
     "@openzeppelin/contracts": "^4.9.6",
-    "hardhat": "^2.26.3"
+    "hardhat": "^2.26.3",
+    "http-proxy-middleware": "^2.0.12"
   },
   "scripts": {
     "start": "react-scripts start",
+    "server": "node server/index.js",
+    "dev": "node scripts/dev.js",
     "build": "react-scripts build",
     "test": "react-scripts test",
+    "test:react": "react-scripts test --watchAll=false",
     "compile": "hardhat compile",
     "hardhat-test": "hardhat test",
+    "test:contracts": "hardhat test",
     "node": "hardhat node",
     "deploy": "hardhat run scripts/deploy.js --network localhost"
+  },
+  "eslintConfig": {
+    "extends": [
+      "react-app"
+    ]
   },
   "browserslist": {
     "production": [
